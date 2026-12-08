@@ -160,7 +160,7 @@ const ID_FIELDS = [
 const FREE_TEXT_FIELDS = ['name', 'query', 'title', 'heading', 'text', 'message', 'email', 'orgNr'] as const;
 
 /** Write payload objects: only their field names are logged. */
-const PAYLOAD_FIELDS = ['body', 'patch'] as const;
+const PAYLOAD_FIELDS = ['body', 'patch', 'customFields'] as const;
 
 /** Build the audit `target` for a tool input. Values not listed above are not logged. */
 export function auditTarget(input: unknown): Record<string, unknown> | undefined {

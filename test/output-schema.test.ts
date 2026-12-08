@@ -57,6 +57,7 @@ const COMPANY_IN_FORM = {
   country: 'Danmark',
   address: 'Søndergade 1, 8000 Aarhus C',
   description: 'Kunde siden 2021.',
+  customFields: {},
   createdDate: '2021-03-01',
   updatedDate: '2026-11-27',
 };
@@ -130,6 +131,7 @@ describe('the gateway', () => {
       country: null,
       address: null,
       description: null,
+      customFields: {},
       createdDate: null,
       updatedDate: null,
     });
@@ -171,6 +173,7 @@ describe('the gateway', () => {
       ownerAssociateId: '5',
       retired: false,
       description: null,
+      customFields: {},
       updatedDate: '2026-12-01',
     });
   });

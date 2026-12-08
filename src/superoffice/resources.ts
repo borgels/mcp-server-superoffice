@@ -17,6 +17,7 @@ import {
   type RecordId,
 } from './values.js';
 import { messageText } from './text.js';
+import { customFieldsInForm } from './fields.js';
 
 /**
  * Reads. Entity reads (`/v1/Contact/{id}`) return SuperOffice's documented entity JSON; list reads go through the
@@ -124,6 +125,9 @@ export const companyOutputShape = {
   country: z.string().nullable(),
   address: z.string().nullable().describe('Formatted postal address.'),
   description: z.string().nullable().describe('Free-text information on the company.'),
+  customFields: z
+    .record(z.string(), z.string().nullable())
+    .describe("The tenant's own fields, by key (see describe_fields), each as text (a number or true/false written out) or null."),
   createdDate: z.string().nullable().describe('ISO 8601 date.'),
   updatedDate: z.string().nullable().describe('ISO 8601 date.'),
 };
@@ -147,6 +151,7 @@ export function companyInForm(raw: Record<string, unknown>, fallbackId?: string)
     country: text(record(raw.Country).Name),
     address: text(address.Formatted),
     description: text(raw.Description),
+    customFields: customFieldsInForm(raw),
     createdDate: isoDate(raw.CreatedDate),
     updatedDate: isoDate(raw.UpdatedDate),
   };
@@ -207,6 +212,9 @@ export const personOutputShape = {
   ownerAssociateId: z.string().nullable(),
   retired: z.boolean().nullable().describe('True when the person no longer works there.'),
   description: z.string().nullable(),
+  customFields: z
+    .record(z.string(), z.string().nullable())
+    .describe("The tenant's own fields, by key (see describe_fields), each as text (a number or true/false written out) or null."),
   updatedDate: z.string().nullable().describe('ISO 8601 date.'),
 };
 
@@ -227,6 +235,7 @@ export function personInForm(raw: Record<string, unknown>, fallbackId?: string):
     ownerAssociateId: idString(record(raw.Associate).AssociateId),
     retired: typeof raw.Retired === 'boolean' ? raw.Retired : null,
     description: text(raw.Description),
+    customFields: customFieldsInForm(raw),
     updatedDate: isoDate(raw.UpdatedDate),
   };
 }

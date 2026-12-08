@@ -5,6 +5,7 @@ import { encodePathParam } from '../path-params.js';
 import type { UpstreamClient } from './client.js';
 import { redactInScope } from './policy.js';
 import { SALE_STATUSES, TICKET_STATUSES, type SaleStatus, type TicketStatus } from './resources.js';
+import { customFieldsInput } from './fields.js';
 import { amountInput, idNumber, idText, isoDateInput, localDateTimeInput, recordId, record, text } from './values.js';
 
 /**
@@ -32,6 +33,7 @@ export const companyFields = {
   businessId: recordId.optional().describe('Business (industry) id (list Business).'),
   ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id (see list_users).'),
   description: optionalText(4000).describe('Free-text information on the company. On a change it replaces the text.'),
+  customFields: customFieldsInput,
 };
 
 export const companyRow = z.strictObject({
@@ -50,6 +52,7 @@ type CompanyFields = {
   businessId?: z.infer<typeof recordId>;
   ownerAssociateId?: z.infer<typeof recordId>;
   description?: string;
+  customFields?: Record<string, string | number | boolean | null>;
 };
 
 /** Replace the first element of a list of entity elements (phones, emails, urls), or add one. */
@@ -65,7 +68,24 @@ export type PatchOperation = { op: 'replace' | 'add'; path: string; value: unkno
 
 /** A replace for every top-level field of a partial entity body. */
 function replaceOps(body: Record<string, unknown>): PatchOperation[] {
-  return Object.entries(body).map(([field, value]) => ({ op: 'replace', path: `/${field}`, value }));
+  return Object.entries(body).flatMap(([field, value]): PatchOperation[] =>
+    field === 'CustomFields' && typeof value === 'object' && value !== null
+      ? customFieldOps(value as Record<string, unknown>)
+      : [{ op: 'replace', path: `/${field}`, value }],
+  );
+}
+
+/** A JSON Pointer segment (RFC 6901): "~" and "/" escaped. */
+function pointerSegment(key: string): string {
+  return key.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/**
+ * One replace per own field named, at /CustomFields/<key>, never the whole CustomFields object: replacing the object
+ * would empty every own field not named in the change.
+ */
+export function customFieldOps(fields: Record<string, unknown>): PatchOperation[] {
+  return Object.entries(fields).map(([key, value]) => ({ op: 'replace', path: `/CustomFields/${pointerSegment(key)}`, value }));
 }
 
 /** Replace the value of the first element of a list of entity elements (phones, emails, urls), or add one. */
@@ -107,6 +127,7 @@ function applyCompanyFields(entity: Record<string, unknown>, input: CompanyField
   if (input.businessId !== undefined) next.Business = { Id: idNumber(input.businessId) };
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.description !== undefined) next.Description = input.description;
+  if (input.customFields !== undefined) next.CustomFields = input.customFields;
   return next;
 }
 
@@ -151,6 +172,7 @@ export const personFields = {
   mobile: optionalText(60).describe('Mobile phone. On a change it replaces the first mobile phone.'),
   ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id.'),
   description: optionalText(4000).describe('Free-text information on the person. On a change it replaces the text.'),
+  customFields: customFieldsInput,
 };
 
 type PersonFields = {
@@ -163,6 +185,7 @@ type PersonFields = {
   ownerAssociateId?: z.infer<typeof recordId>;
   description?: string;
   retired?: boolean;
+  customFields?: Record<string, string | number | boolean | null>;
 };
 
 function applyPersonFields(entity: Record<string, unknown>, input: PersonFields): Record<string, unknown> {
@@ -176,6 +199,7 @@ function applyPersonFields(entity: Record<string, unknown>, input: PersonFields)
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.description !== undefined) next.Description = input.description;
   if (input.retired !== undefined) next.Retired = input.retired;
+  if (input.customFields !== undefined) next.CustomFields = input.customFields;
   return next;
 }
 
@@ -226,6 +250,7 @@ export const followUpRow = z.strictObject({
   taskTypeId: recordId.optional().describe('Type of follow-up (list Task: phone call, meeting, email ...).'),
   ownerAssociateId: recordId.optional().describe('Whose diary or list it goes in, as an associate id. Default: the connected user.'),
   location: optionalText(200),
+  customFields: customFieldsInput,
 });
 
 export type FollowUpRow = z.infer<typeof followUpRow>;
@@ -258,6 +283,7 @@ export function followUpBody(input: FollowUpRow): Record<string, unknown> {
     ...(input.taskTypeId !== undefined ? { Task: { TaskListItemId: idNumber(input.taskTypeId) } } : {}),
     ...(input.ownerAssociateId !== undefined ? { Associate: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
     ...(input.location !== undefined ? { Location: input.location } : {}),
+    ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
   };
 }
 
@@ -287,6 +313,7 @@ export async function updateFollowUp(
     completed?: boolean;
     ownerAssociateId?: z.infer<typeof recordId>;
     location?: string;
+    customFields?: Record<string, string | number | boolean | null>;
   },
 ): Promise<unknown> {
   const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
@@ -298,6 +325,7 @@ export async function updateFollowUp(
   if (input.completed !== undefined) body.Completed = input.completed ? 'Completed' : 'NotStarted';
   if (input.ownerAssociateId !== undefined) body.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.location !== undefined) body.Location = input.location;
+  if (input.customFields !== undefined) body.CustomFields = input.customFields;
   if (input.start !== undefined && input.end !== undefined) {
     if (seconds(input.end) < seconds(input.start)) throw new Error('Refused: the end is before the start. Nothing was sent.');
   } else if (input.start !== undefined || input.end !== undefined) {
@@ -353,6 +381,7 @@ export const saleFields = {
   sourceId: recordId.optional().describe('Lead source id (list Source).'),
   ownerAssociateId: recordId.optional().describe('Our salesperson, as an associate id.'),
   description: optionalText(4000).describe('Sale text. On a change it replaces the text.'),
+  customFields: customFieldsInput,
 };
 
 type SaleFields = {
@@ -367,6 +396,7 @@ type SaleFields = {
   sourceId?: z.infer<typeof recordId>;
   ownerAssociateId?: z.infer<typeof recordId>;
   description?: string;
+  customFields?: Record<string, string | number | boolean | null>;
 };
 
 function applySaleFields(entity: Record<string, unknown>, input: SaleFields): Record<string, unknown> {
@@ -382,6 +412,7 @@ function applySaleFields(entity: Record<string, unknown>, input: SaleFields): Re
   if (input.sourceId !== undefined) next.Source = { Id: idNumber(input.sourceId) };
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.description !== undefined) next.SaleText = input.description;
+  if (input.customFields !== undefined) next.CustomFields = input.customFields;
   return next;
 }
 
@@ -454,6 +485,7 @@ export const projectFields = {
   ownerAssociateId: recordId.optional().describe('Project manager, as an associate id.'),
   endDate: isoDateInput.optional().describe('Planned end date, YYYY-MM-DD.'),
   description: optionalText(4000),
+  customFields: customFieldsInput,
 };
 
 type ProjectFields = {
@@ -463,6 +495,7 @@ type ProjectFields = {
   ownerAssociateId?: z.infer<typeof recordId>;
   endDate?: string;
   description?: string;
+  customFields?: Record<string, string | number | boolean | null>;
 };
 
 function applyProjectFields(entity: Record<string, unknown>, input: ProjectFields): Record<string, unknown> {
@@ -473,6 +506,7 @@ function applyProjectFields(entity: Record<string, unknown>, input: ProjectField
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.endDate !== undefined) next.EndDate = `${input.endDate}T00:00:00`;
   if (input.description !== undefined) next.Description = input.description;
+  if (input.customFields !== undefined) next.CustomFields = input.customFields;
   return next;
 }
 
@@ -499,6 +533,7 @@ export async function createTicket(
     categoryId?: z.infer<typeof recordId>;
     priorityId?: z.infer<typeof recordId>;
     ownerAssociateId?: z.infer<typeof recordId>;
+    customFields?: Record<string, string | number | boolean | null>;
   },
 ): Promise<unknown> {
   const ticket = record(
@@ -509,6 +544,7 @@ export async function createTicket(
         ...(input.categoryId !== undefined ? { Category: { TicketCategoryId: idNumber(input.categoryId) } } : {}),
         ...(input.priorityId !== undefined ? { Priority: { TicketPriorityId: idNumber(input.priorityId) } } : {}),
         ...(input.ownerAssociateId !== undefined ? { OwnedBy: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
+        ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
       }),
     ),
   );
@@ -530,6 +566,7 @@ export async function updateTicket(
     categoryId?: z.infer<typeof recordId>;
     priorityId?: z.infer<typeof recordId>;
     ownerAssociateId?: z.infer<typeof recordId>;
+    customFields?: Record<string, string | number | boolean | null>;
   },
 ): Promise<unknown> {
   const path = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
@@ -539,6 +576,7 @@ export async function updateTicket(
   if (input.categoryId !== undefined) body.Category = { TicketCategoryId: idNumber(input.categoryId) };
   if (input.priorityId !== undefined) body.Priority = { TicketPriorityId: idNumber(input.priorityId) };
   if (input.ownerAssociateId !== undefined) body.OwnedBy = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.customFields !== undefined) body.CustomFields = input.customFields;
   return patchEntity(client, path, body);
 }
 

@@ -37,6 +37,7 @@ import {
   whoAmI,
 } from '../superoffice/resources.js';
 import {
+  addFollowUpParticipants,
   addTicketNote,
   companyFields,
   companyRow,
@@ -68,6 +69,17 @@ import {
   type FollowUpRow,
 } from '../superoffice/changes.js';
 import { isoDateInput, localDateTimeInput, pageShape, recordId } from '../superoffice/values.js';
+import {
+  addProjectMember,
+  addSelectionMembers,
+  findDocuments,
+  findSelections,
+  getDocument,
+  projectMemberInput,
+  projectMembers,
+  selectionMemberRow,
+  selectionMembers,
+} from '../superoffice/relations.js';
 import { customerHistory, forecastOutputShape, myDay, salesForecast, staleSales, ticketQueue } from '../superoffice/domain.js';
 import {
   customFieldsInput,
@@ -344,11 +356,13 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'superoffice_find_followups',
     title: 'Find Follow-ups (SuperOffice)',
-    description: `Search follow-ups (meetings, tasks and registered calls) by owner, company, sale, date and whether they are done. ${listFilterNote}`,
+    description: `Search follow-ups (meetings, tasks and registered calls) by owner, company, person, sale, project, date and whether they are done. ${listFilterNote}`,
     inputShape: {
       ownerAssociateId: recordId.optional().describe("Only this user's follow-ups (associate id)."),
       companyId: recordId.optional().describe('Only follow-ups with this company.'),
       saleId: recordId.optional().describe('Only follow-ups on this sale.'),
+      personId: recordId.optional().describe('Only follow-ups with this contact person.'),
+      projectId: recordId.optional().describe('Only follow-ups on this project.'),
       dateFrom: isoDateInput.optional().describe('On or after, YYYY-MM-DD.'),
       dateTo: isoDateInput.optional().describe('On or before, YYYY-MM-DD.'),
       completed: z.boolean().optional().describe('true: only done. false: only not done.'),
@@ -430,6 +444,73 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     upstream: [READ('/v1/Project/{projectId}')],
     functions: [],
     handler: async (client, input) => getProject(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_project_members',
+    title: 'Project Members (SuperOffice)',
+    description: 'Who is on a project: the persons and their role on it.',
+    inputShape: { projectId: recordId.describe('Project id.'), ...pageShape },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed project members.',
+    upstream: [READ('/v1/Project/{projectId}/Members')],
+    functions: [],
+    handler: async (client, input) => projectMembers(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_find_documents',
+    title: 'Find Documents (SuperOffice)',
+    description: `Find documents (letters, quotes, contracts filed in SuperOffice) on a sale, company, person or project, or by name; newest first. Gives each document's card, not its content. ${listFilterNote}`,
+    inputShape: {
+      saleId: recordId.optional().describe('Documents on this sale.'),
+      companyId: recordId.optional().describe('Documents with this company.'),
+      personId: recordId.optional().describe('Documents with this person.'),
+      projectId: recordId.optional().describe('Documents on this project.'),
+      query: z.string().trim().min(1).max(200).optional().describe('Part of the document name.'),
+      ...pageShape,
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Found documents.',
+    upstream: [READ('/v1/Document')],
+    functions: [],
+    handler: async (client, input) => findDocuments(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_get_document',
+    title: 'Get Document (SuperOffice)',
+    description: "One document's card by id: name, subject, template, date and what it is linked to. Not its content.",
+    inputShape: { documentId: recordId.describe('Document id.') },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched document.',
+    upstream: [READ('/v1/Document/{documentId}')],
+    functions: [],
+    handler: async (client, input) => getDocument(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_find_selections',
+    title: 'Find Selections (SuperOffice)',
+    description: 'Find selections: the saved lists of companies or persons used for mailings, campaigns and follow-up.',
+    inputShape: { query: z.string().trim().min(1).max(200).optional().describe('Part of the selection name.'), ...pageShape },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Found selections.',
+    upstream: [READ('/v1/Selection')],
+    functions: [],
+    handler: async (client, input) => findSelections(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_selection_members',
+    title: 'Selection Members (SuperOffice)',
+    description: 'The companies or persons in a selection.',
+    inputShape: { selectionId: recordId.describe('Selection id.'), ...pageShape },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed selection members.',
+    upstream: [READ('/v1/Selection/{selectionId}/Members')],
+    functions: [],
+    handler: async (client, input) => selectionMembers(client, input),
   }),
   defineTool({
     name: 'superoffice_list_users',
@@ -750,6 +831,32 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     },
   }),
   defineTool({
+    name: 'superoffice_add_followup_participants',
+    title: 'Add Follow-up Participants (SuperOffice)',
+    description: `Add colleagues or contact persons to a meeting that is not done, without sending invitations unless sendInvitations is true. With sendInvitations true, SuperOffice e-mails each one named here, and a contact person is outside the company: only when the user has asked for invitations. Those already taking part are not added twice. ${changeNote}`,
+    inputShape: {
+      appointmentId: recordId.describe('Follow-up (appointment) id.'),
+      participants: z
+        .array(
+          z
+            .strictObject({
+              associateId: recordId.optional().describe('A colleague (associate id).'),
+              personId: recordId.optional().describe('A contact person.'),
+            })
+            .refine(value => (value.associateId === undefined) !== (value.personId === undefined), 'either associateId or personId'),
+        )
+        .min(1)
+        .max(50),
+      sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
+    },
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Added participants.',
+    upstream: [READ('/v1/Appointment/{appointmentId}'), WRITE('PATCH', '/v1/Appointment/{appointmentId}')],
+    functions: [],
+    handler: async (client, input) => addFollowUpParticipants(client, input),
+  }),
+  defineTool({
     name: 'superoffice_delete_followup',
     title: 'Delete Follow-up (SuperOffice)',
     description: `Delete a planned follow-up that is not done. Refused when it is done (it is history) or has other participants who may have been invited; checked right before the delete. ${changeNote}`,
@@ -833,6 +940,33 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     createsRecord: true,
     functions: [],
     handler: async (client, input) => createProject(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_add_project_member',
+    title: 'Add Project Member (SuperOffice)',
+    description: `Put a person on a project, optionally with a role and a comment. ${changeNote}`,
+    inputShape: projectMemberInput,
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Added project member.',
+    upstream: [WRITE('POST', '/v1/ProjectMember')],
+    functions: [],
+    handler: async (client, input) => addProjectMember(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_add_to_selection',
+    title: 'Add to Selection (SuperOffice)',
+    description: `Add companies or persons to a static selection (a saved list), up to 200 at a time. A dynamic selection is defined by its criteria and is refused by SuperOffice. ${changeNote}`,
+    inputShape: {
+      selectionId: recordId.describe('Selection id.'),
+      members: z.array(selectionMemberRow).min(1).max(200),
+    },
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: false,
+    summary: 'Added to selection.',
+    upstream: [WRITE('POST', '/v1/Selection/{selectionId}/Members/AddPerson')],
+    functions: [],
+    handler: async (client, input) => addSelectionMembers(client, input),
   }),
   defineTool({
     name: 'superoffice_update_project',

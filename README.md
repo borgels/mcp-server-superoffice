@@ -11,7 +11,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [SuperOff
 
 ## Tools
 
-Reads (25):
+Reads (30):
 
 | Tool | Purpose |
 |---|---|
@@ -29,18 +29,21 @@ Reads (25):
 | `superoffice_find_sales` | Find sales by status, owner, company, stage or closing period. |
 | `superoffice_get_sale` | One sale, optionally with its history of stages and amounts. |
 | `superoffice_pipeline_summary` | The open pipeline summed by stage and owner, total and weighted (fixed form). |
-| `superoffice_find_followups` | Find meetings and tasks by owner, company, sale, period and whether they are done. |
+| `superoffice_find_followups` | Find meetings and tasks by owner, company, person, sale, project, period and whether they are done. |
 | `superoffice_get_followup` | One meeting or task. |
 | `superoffice_find_tickets` | Find requests (Service tickets) by title, status, company or person. |
 | `superoffice_get_ticket` | One request with its messages in a fixed form. Each message is plain text (markup, hidden parts, scripts and invisible characters removed); every message that is not an internal note is marked `outsideSender`, since the customer or anyone who e-mailed the request may have written it. |
 | `superoffice_find_projects` | Find projects by name. |
 | `superoffice_get_project` | One project. |
+| `superoffice_project_members` | Who is on a project, with their role. |
+| `superoffice_find_documents`, `superoffice_get_document` | Documents on a sale, company, person or project, or by name; one document's card (not its content). |
+| `superoffice_find_selections`, `superoffice_selection_members` | Selections (saved lists of companies or persons) and who is in one. |
 | `superoffice_list_users` | The users (associates) of the tenant, to find an owner's associate id. |
 | `superoffice_list_values` | The values of a named list (stages, categories, reasons, currencies, ...). |
 | `superoffice_describe_fields` | The tenant's own fields (user-defined and extra fields) on companies, persons, sales, projects, follow-ups or requests: key, label, type, list, mandatory (fixed form). |
 | `superoffice_describe_table`, `superoffice_get_table_row` | The columns of one of the tenant's own tables (custom object, `y_...`), and one row by id. |
 
-Changes (20, off unless writes are enabled):
+Changes (23, off unless writes are enabled):
 
 | Tool | Purpose |
 |---|---|
@@ -50,16 +53,19 @@ Changes (20, off unless writes are enabled):
 | `superoffice_move_person` | Move a person to another company. |
 | `superoffice_create_followup`, `superoffice_update_followup` | Create or change a meeting or task, linked to a company, person, sale or project. |
 | `superoffice_create_followups` *(batch)* | Create up to 200 meetings or tasks. |
+| `superoffice_add_followup_participants` | Add colleagues or contact persons to a meeting that is not done (`create_followup` also takes `participants`). No invitation e-mail unless `sendInvitations: true`; a contact person is outside the company. |
 | `superoffice_delete_followup` | Delete a planned meeting or task that is not done, does not repeat and has no other participants or bookings (checked right before the delete). |
 | `superoffice_create_sale`, `superoffice_update_sale` | Create or change a sale: amount, closing date, stage, probability, owner. |
 | `superoffice_update_sales` *(batch)* | Change up to 200 sales, one PATCH per row. |
 | `superoffice_set_sale_status` | Mark a sale sold, lost, stalled or open again, with the reason. |
 | `superoffice_create_project`, `superoffice_update_project` | Create or change a project. |
+| `superoffice_add_project_member` | Put a person on a project, with a role and a comment. |
+| `superoffice_add_to_selection` | Add up to 200 companies or persons to a static selection. |
 | `superoffice_create_ticket`, `superoffice_update_ticket` | Create a request with its first text; close, reopen or postpone it until a time, change its category, priority or owner. |
 | `superoffice_add_ticket_note` | Add an internal note to a request. Only colleagues see it; nothing is sent. |
 | `superoffice_send_ticket_reply` | Send a reply by e-mail to the customer of the request (outside the company): the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. Marked `sendsToOutside` in the gateway catalog. |
 
-Every create and change tool of companies, persons, sales, projects, follow-ups and requests takes `customFields`: the tenant's own fields by the key `describe_fields` gives (`"SuperOffice:12"`, `"x_region"`); a change sends one `replace /CustomFields/<key>` per field named, so the other own fields keep their values. `get_company` and `get_person` return them in `customFields`.
+Every create and change tool of companies, persons, sales, projects, follow-ups and requests takes `customFields`: the tenant's own fields by the key `describe_fields` gives (`"SuperOffice:12"`, `"x_region"`); a change sends one `replace /CustomFields/<key>` per field named, so the other own fields keep their values. `get_company` and `get_person` return them in `customFields`. Companies take `postalAddress` and `streetAddress`, persons `postalAddress`; on a change only the address parts given change.
 
 The client sends only the writes on a fixed list (`ALLOWED_WRITES` in `src/superoffice/client.ts`): nothing reaches users, roles, lists, field layouts, settings or merges, and no company, person, sale, project or request is deleted.
 

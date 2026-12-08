@@ -177,8 +177,8 @@ describe('gateway export', () => {
         t.annotations.readOnlyHint,
       ]),
     );
-    expect(superofficeGatewayTools.filter(t => t.riskLevel === 'read')).toHaveLength(25);
-    expect(superofficeGatewayTools.filter(t => t.riskLevel !== 'read')).toHaveLength(20);
+    expect(superofficeGatewayTools.filter(t => t.riskLevel === 'read')).toHaveLength(30);
+    expect(superofficeGatewayTools.filter(t => t.riskLevel !== 'read')).toHaveLength(23);
     const ajv = new Ajv({ strict: true });
     for (const tool of superofficeGatewayTools) {
       expect(() => ajv.compile(tool.inputSchema), tool.name).not.toThrow();

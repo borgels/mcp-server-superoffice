@@ -86,6 +86,8 @@ export const ALLOWED_WRITES: ReadonlyArray<{ method: HttpMethod; path: RegExp }>
   { method: 'POST', path: /^\/v1\/Person\/\d+\/MoveTo\/\d+$/ },
   { method: 'POST', path: /^\/v1\/TicketMessage\/\d+\/Send$/ },
   { method: 'DELETE', path: /^\/v1\/Appointment\/\d+$/ },
+  { method: 'POST', path: /^\/v1\/ProjectMember$/ },
+  { method: 'POST', path: /^\/v1\/Selection\/\d+\/Members\/AddPerson$/ },
 ];
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;

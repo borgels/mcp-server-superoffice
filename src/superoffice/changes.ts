@@ -19,6 +19,55 @@ import { amountInput, idNumber, idText, isoDateInput, localDateTimeInput, record
  */
 
 const shortText = (max: number) => z.string().trim().min(1).max(max);
+
+// ---- Addresses ----------------------------------------------------------------------------------------------------
+
+/** A postal or street address, as SuperOffice structures it. Only the parts given are set. */
+export const addressInput = z
+  .strictObject({
+    address1: z.string().trim().max(200).optional().describe('First address line.'),
+    address2: z.string().trim().max(200).optional(),
+    address3: z.string().trim().max(200).optional(),
+    zipcode: z.string().trim().max(20).optional().describe('Postcode.'),
+    city: z.string().trim().max(100).optional(),
+    county: z.string().trim().max(100).optional(),
+    state: z.string().trim().max(100).optional(),
+  })
+  .refine(value => Object.values(value).some(part => part !== undefined), 'at least one part of the address');
+
+export type AddressInput = z.infer<typeof addressInput>;
+
+const ADDRESS_PARTS: Record<keyof AddressInput, string> = {
+  address1: 'Address1',
+  address2: 'Address2',
+  address3: 'Address3',
+  zipcode: 'Zipcode',
+  city: 'City',
+  county: 'County',
+  state: 'State',
+};
+
+/** The structured address of a new record: `{ Postal: {...}, Street: {...} }` with the parts given. */
+function addressBody(postal?: AddressInput, street?: AddressInput): Record<string, unknown> | undefined {
+  const part = (value?: AddressInput) =>
+    value === undefined
+      ? undefined
+      : Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => [ADDRESS_PARTS[k as keyof AddressInput], v]));
+  const body = { ...(postal ? { Postal: part(postal) } : {}), ...(street ? { Street: part(street) } : {}) };
+  return Object.keys(body).length > 0 ? body : undefined;
+}
+
+/** A replace per address part given, so the other parts and the other address stay as they are. */
+function addressOps(postal?: AddressInput, street?: AddressInput): Array<{ op: 'replace'; path: string; value: unknown }> {
+  const ops: Array<{ op: 'replace'; path: string; value: unknown }> = [];
+  for (const [kind, value] of [['Postal', postal], ['Street', street]] as const) {
+    if (!value) continue;
+    for (const [key, part] of Object.entries(value)) {
+      if (part !== undefined) ops.push({ op: 'replace', path: `/Address/${kind}/${ADDRESS_PARTS[key as keyof AddressInput]}`, value: part });
+    }
+  }
+  return ops;
+}
 const optionalText = (max: number) => z.string().trim().max(max).optional();
 
 // ---- Companies ----------------------------------------------------------------------------------------------------
@@ -33,6 +82,8 @@ export const companyFields = {
   businessId: recordId.optional().describe('Business (industry) id (list Business).'),
   ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id (see list_users).'),
   description: optionalText(4000).describe('Free-text information on the company. On a change it replaces the text.'),
+  postalAddress: addressInput.optional().describe('Postal address. On a change only the parts given change.'),
+  streetAddress: addressInput.optional().describe('Street (visiting) address. On a change only the parts given change.'),
   customFields: customFieldsInput,
 };
 
@@ -52,6 +103,8 @@ type CompanyFields = {
   businessId?: z.infer<typeof recordId>;
   ownerAssociateId?: z.infer<typeof recordId>;
   description?: string;
+  postalAddress?: AddressInput;
+  streetAddress?: AddressInput;
   customFields?: Record<string, string | number | boolean | null>;
 };
 
@@ -104,8 +157,9 @@ async function patchEntity(
   path: string,
   body: Record<string, unknown>,
   lists: Array<[field: string, value: string | undefined]> = [],
+  extraOps: PatchOperation[] = [],
 ): Promise<unknown> {
-  const ops = replaceOps(body);
+  const ops = [...replaceOps(body), ...extraOps];
   const changedLists = lists.filter((entry): entry is [string, string] => entry[1] !== undefined);
   if (changedLists.length > 0) {
     const current = record(nestedFailuresAsStatus(await client.get(path)));
@@ -128,6 +182,8 @@ function applyCompanyFields(entity: Record<string, unknown>, input: CompanyField
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.description !== undefined) next.Description = input.description;
   if (input.customFields !== undefined) next.CustomFields = input.customFields;
+  const address = addressBody(input.postalAddress, input.streetAddress);
+  if (address !== undefined) next.Address = address;
   return next;
 }
 
@@ -140,12 +196,18 @@ export async function updateCompany(
   input: CompanyFields & { companyId: z.infer<typeof recordId> },
 ): Promise<unknown> {
   const path = `/v1/Contact/${encodePathParam(idText(input.companyId), 'companyId')}`;
-  const { phone, email, website, ...fields } = input;
-  return patchEntity(client, path, applyCompanyFields({}, fields), [
-    ['Phones', phone],
-    ['Emails', email],
-    ['Urls', website],
-  ]);
+  const { phone, email, website, postalAddress, streetAddress, ...fields } = input;
+  return patchEntity(
+    client,
+    path,
+    applyCompanyFields({}, fields),
+    [
+      ['Phones', phone],
+      ['Emails', email],
+      ['Urls', website],
+    ],
+    addressOps(postalAddress, streetAddress),
+  );
 }
 
 /** Our text for a row's error, redacted with the call's redactor. */
@@ -172,6 +234,7 @@ export const personFields = {
   mobile: optionalText(60).describe('Mobile phone. On a change it replaces the first mobile phone.'),
   ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id.'),
   description: optionalText(4000).describe('Free-text information on the person. On a change it replaces the text.'),
+  postalAddress: addressInput.optional().describe("The person's own postal address. On a change only the parts given change."),
   customFields: customFieldsInput,
 };
 
@@ -185,6 +248,7 @@ type PersonFields = {
   ownerAssociateId?: z.infer<typeof recordId>;
   description?: string;
   retired?: boolean;
+  postalAddress?: AddressInput;
   customFields?: Record<string, string | number | boolean | null>;
 };
 
@@ -199,6 +263,8 @@ function applyPersonFields(entity: Record<string, unknown>, input: PersonFields)
   if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.description !== undefined) next.Description = input.description;
   if (input.retired !== undefined) next.Retired = input.retired;
+  const address = addressBody(input.postalAddress);
+  if (address !== undefined) next.Address = address;
   if (input.customFields !== undefined) next.CustomFields = input.customFields;
   return next;
 }
@@ -213,12 +279,18 @@ export async function createPerson(
 
 export async function updatePerson(client: UpstreamClient, input: PersonFields & { personId: z.infer<typeof recordId> }): Promise<unknown> {
   const path = `/v1/Person/${encodePathParam(idText(input.personId), 'personId')}`;
-  const { email, phone, mobile, ...fields } = input;
-  return patchEntity(client, path, applyPersonFields({}, fields), [
-    ['Emails', email],
-    ['OfficePhones', phone],
-    ['MobilePhones', mobile],
-  ]);
+  const { email, phone, mobile, postalAddress, ...fields } = input;
+  return patchEntity(
+    client,
+    path,
+    applyPersonFields({}, fields),
+    [
+      ['Emails', email],
+      ['OfficePhones', phone],
+      ['MobilePhones', mobile],
+    ],
+    addressOps(postalAddress),
+  );
 }
 
 export async function movePerson(
@@ -250,6 +322,20 @@ export const followUpRow = z.strictObject({
   taskTypeId: recordId.optional().describe('Type of follow-up (list Task: phone call, meeting, email ...).'),
   ownerAssociateId: recordId.optional().describe('Whose diary or list it goes in, as an associate id. Default: the connected user.'),
   location: optionalText(200),
+  participants: z
+    .array(
+      z
+        .strictObject({
+          associateId: recordId.optional().describe('A colleague (associate id).'),
+          personId: recordId.optional().describe('A contact person.'),
+        })
+        .refine(value => (value.associateId === undefined) !== (value.personId === undefined), 'either associateId or personId'),
+    )
+    .min(1)
+    .max(50)
+    .optional()
+    .describe('Others taking part: colleagues or contact persons. Recorded as participants; no invitation e-mail unless sendInvitations is true.'),
+  sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
   customFields: customFieldsInput,
 });
 
@@ -264,6 +350,45 @@ function plusHour(value: string): string {
 
 function seconds(value: string): string {
   return value.length === 16 ? `${value}:00` : value;
+}
+
+type ParticipantInput = { associateId?: z.infer<typeof recordId>; personId?: z.infer<typeof recordId> };
+
+/**
+ * Participants as SuperOffice takes them. SendEmail is always set, false unless invitations were asked for in so many
+ * words, so no e-mail leaves the company by a default of SuperOffice's.
+ */
+function participantList(list: ParticipantInput[], sendInvitations: boolean | undefined): Array<Record<string, number | boolean>> {
+  const SendEmail = sendInvitations === true;
+  return list.map((entry): Record<string, number | boolean> =>
+    entry.associateId !== undefined
+      ? { AssociateId: idNumber(entry.associateId), SendEmail }
+      : { PersonId: idNumber(entry.personId!), SendEmail },
+  );
+}
+
+/**
+ * Add participants to a follow-up: the current ones are read, the new ones added after them (one already there is not
+ * added twice), and the list is put back with one PATCH of the participants only.
+ */
+export async function addFollowUpParticipants(
+  client: UpstreamClient,
+  input: { appointmentId: z.infer<typeof recordId>; participants: ParticipantInput[]; sendInvitations?: boolean },
+): Promise<unknown> {
+  const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  if (current.Completed === 'Completed') {
+    throw new Error('Refused: the follow-up is done and is part of the history. Nothing was sent.');
+  }
+  const existing = Array.isArray(current.Participants) ? current.Participants.map(record) : [];
+  const has = (entry: Record<string, number | boolean>) =>
+    existing.some(old => (entry.AssociateId !== undefined ? old.AssociateId === entry.AssociateId : old.PersonId === entry.PersonId));
+  const added = participantList(input.participants, input.sendInvitations).filter(entry => !has(entry));
+  if (added.length === 0) return { appointmentId: idText(input.appointmentId), added: 0, note: 'Everyone named already takes part. Nothing was sent.' };
+  const answer = nestedFailuresAsStatus(
+    await client.patch(path, added.map(entry => ({ op: 'add', path: '/Participants/-', value: entry }))),
+  );
+  return { appointmentId: idText(input.appointmentId), added: added.length, invitationsSent: input.sendInvitations === true, followUp: answer };
 }
 
 export function followUpBody(input: FollowUpRow): Record<string, unknown> {
@@ -284,6 +409,7 @@ export function followUpBody(input: FollowUpRow): Record<string, unknown> {
     ...(input.ownerAssociateId !== undefined ? { Associate: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
     ...(input.location !== undefined ? { Location: input.location } : {}),
     ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
+    ...(input.participants !== undefined ? { Participants: participantList(input.participants, input.sendInvitations) } : {}),
   };
 }
 

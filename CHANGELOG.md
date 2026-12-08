@@ -13,7 +13,8 @@
   RangeError.
 - The tenant's own fields: `describe_fields` gives the user-defined and extra fields of companies, persons, sales,
   projects, follow-ups and requests (key, label, type, list, mandatory). The create and change tools take
-  `customFields` by key, and `get_company`/`get_person` return them. The keys are logged in the audit log, never
+  `customFields` by key; a change sends one `replace /CustomFields/<key>` per field named, never the whole set, so the
+  other own fields keep their values. `get_company`/`get_person` return them. The keys are logged in the audit log, never
   their values.
 - The tenant's own tables: `describe_table` and `get_table_row` read the columns and one row of a custom object
   (`y_...`).

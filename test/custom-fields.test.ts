@@ -61,7 +61,35 @@ describe('own fields', () => {
     await gw.callTool('update_sale', { saleId: 31, customFields: { 'SuperOffice:3': 2, x_region: null } });
     const [created, patch] = bodies(fetchImpl);
     expect(created).toMatchObject({ CustomFields: { x_region: 'Nord' } });
-    expect(patch).toEqual([{ op: 'replace', path: '/CustomFields', value: { 'SuperOffice:3': 2, x_region: null } }]);
+    // One replace per field, so the tenant's other own fields keep their values.
+    expect(patch).toEqual([
+      { op: 'replace', path: '/CustomFields/SuperOffice:3', value: 2 },
+      { op: 'replace', path: '/CustomFields/x_region', value: null },
+    ]);
+    expect(JSON.stringify(patch)).not.toContain('"path":"/CustomFields"');
+  });
+
+  it('never replaces the whole set of own fields, in any change tool or a batch row', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`PATCH ${BASE}/v1/Contact/11`]: { body: { ContactId: 11 } },
+      [`PATCH ${BASE}/v1/Person/12`]: { body: { PersonId: 12 } },
+      [`PATCH ${BASE}/v1/Project/61`]: { body: { ProjectId: 61 } },
+      [`PATCH ${BASE}/v1/Ticket/51`]: { body: { TicketId: 51 } },
+      [`PATCH ${BASE}/v1/Sale/31`]: { body: { SaleId: 31 } },
+      [`PATCH ${BASE}/v1/Appointment/21`]: { body: { AppointmentId: 21 } },
+    });
+    const fields = { x_one: 'a', 'SuperOffice:7': true };
+    await gw.callTool('update_company', { companyId: 11, customFields: fields });
+    await gw.callTool('update_person', { personId: 12, customFields: fields });
+    await gw.callTool('update_project', { projectId: 61, customFields: fields });
+    await gw.callTool('update_ticket', { ticketId: 51, customFields: fields });
+    await gw.callTool('update_sales', { items: [{ saleId: 31, customFields: fields }] });
+    await gw.callTool('update_followup', { appointmentId: 21, customFields: fields });
+    const patches = bodies(fetchImpl) as Array<Array<{ path: string }>>;
+    expect(patches).toHaveLength(6);
+    for (const patch of patches) {
+      expect(patch.map(op => op.path)).toEqual(['/CustomFields/x_one', '/CustomFields/SuperOffice:7']);
+    }
   });
 
   it('refuses a field key that could change the patch path, before anything is sent', async () => {

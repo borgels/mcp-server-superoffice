@@ -54,7 +54,7 @@ Changes (21, off unless writes are enabled):
 | `superoffice_add_ticket_note` | Add an internal note to a request. Only colleagues see it; nothing is sent. |
 | `superoffice_send_ticket_reply` | Send a reply by e-mail to the customer of the request (outside the company): the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. Marked `sendsToOutside` in the gateway catalog. |
 
-Every create and change tool of companies, persons, sales, projects, follow-ups and requests takes `customFields`: the tenant's own fields by the key `describe_fields` gives (`"SuperOffice:12"`, `"x_region"`); only the fields named change. `get_company` and `get_person` return them in `customFields`.
+Every create and change tool of companies, persons, sales, projects, follow-ups and requests takes `customFields`: the tenant's own fields by the key `describe_fields` gives (`"SuperOffice:12"`, `"x_region"`); a change sends one `replace /CustomFields/<key>` per field named, so the other own fields keep their values. `get_company` and `get_person` return them in `customFields`.
 
 The client sends only the writes on a fixed list (`ALLOWED_WRITES` in `src/superoffice/client.ts`): nothing reaches users, roles, lists, field layouts, settings or merges, and no company, person, sale, project or request is deleted.
 

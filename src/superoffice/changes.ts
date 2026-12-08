@@ -68,7 +68,24 @@ export type PatchOperation = { op: 'replace' | 'add'; path: string; value: unkno
 
 /** A replace for every top-level field of a partial entity body. */
 function replaceOps(body: Record<string, unknown>): PatchOperation[] {
-  return Object.entries(body).map(([field, value]) => ({ op: 'replace', path: `/${field}`, value }));
+  return Object.entries(body).flatMap(([field, value]): PatchOperation[] =>
+    field === 'CustomFields' && typeof value === 'object' && value !== null
+      ? customFieldOps(value as Record<string, unknown>)
+      : [{ op: 'replace', path: `/${field}`, value }],
+  );
+}
+
+/** A JSON Pointer segment (RFC 6901): "~" and "/" escaped. */
+function pointerSegment(key: string): string {
+  return key.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/**
+ * One replace per own field named, at /CustomFields/<key>, never the whole CustomFields object: replacing the object
+ * would empty every own field not named in the change.
+ */
+export function customFieldOps(fields: Record<string, unknown>): PatchOperation[] {
+  return Object.entries(fields).map(([key, value]) => ({ op: 'replace', path: `/CustomFields/${pointerSegment(key)}`, value }));
 }
 
 /** Replace the value of the first element of a list of entity elements (phones, emails, urls), or add one. */

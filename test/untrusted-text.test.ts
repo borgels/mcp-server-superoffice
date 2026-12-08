@@ -39,6 +39,36 @@ describe('message text', () => {
     expect(text).not.toMatch(/<[a-z/]/i);
   });
 
+  it('removes hidden text however deeply it is nested, and keeps visible text around it', () => {
+    const html = [
+      '<div>Før</div>',
+      '<div style="display: none !important"><div><div><span>indlejret skjult</span></div><p>stadig skjult</p></div></div>',
+      '<table><tr><td style="opacity:0"><b>skjult celle</b> <i>også skjult</i></td><td>synlig celle</td></tr></table>',
+      '<section hidden><div style="color:red"><p>dybt skjult</p></div></section>',
+      '<div>Efter</div>',
+    ].join('');
+    const text = messageText(html)!;
+    for (const hidden of ['indlejret skjult', 'stadig skjult', 'skjult celle', 'også skjult', 'dybt skjult']) {
+      expect(text, hidden).not.toContain(hidden);
+    }
+    expect(text).toContain('Før');
+    expect(text).toContain('synlig celle');
+    expect(text).toContain('Efter');
+  });
+
+  it('keeps visible text whose class or attribute only contains the word hidden', () => {
+    const html =
+      '<p class="hidden-xs">Ring på 12 34 56 78</p><span data-hidden="no" title="hidden">Mvh Ida</span><div style="overflow:hidden">Tak</div>';
+    expect(messageText(html)?.split('\n')).toEqual(['Ring på 12 34 56 78', 'Mvh Ida', 'Tak']);
+  });
+
+  it('never lets markup through, also when tags are broken or put together from pieces', () => {
+    for (const html of ['<scr<script>ipt>alert(1)</script>', '<!-<!-- -->- x -->', '<sc<!-- -->ript>', 'a <b', '<div hidden>x']) {
+      expect(messageText(html) ?? '', html).not.toMatch(/<\s*(script|!--)/i);
+    }
+    expect(messageText('3 < 5 og 7 > 2')).toBe('3 < 5 og 7 > 2');
+  });
+
   it('removes invisible and control characters, decodes entities and cuts long text', () => {
     expect(messageText('Tak\u200b for\u202e svaret\u0007 &#230;&#x00F8;&aring; &nbsp;')).toBe('Tak for svaret æøå');
     expect(messageText('   ')).toBeNull();
@@ -85,25 +115,31 @@ describe('a request', () => {
 });
 
 describe('a message to a request', () => {
-  it('is an internal note unless sendToCustomer is true, and then nothing is read or sent', async () => {
+  it('is an internal note with add_ticket_note: nothing is read or sent', async () => {
     const { gw, fetchImpl } = gateway({ [`POST ${BASE}/v1/TicketMessage`]: { status: 201, body: { EjMessageId: 71 } } });
-    const result = await gw.callTool('add_ticket_message', { ticketId: 51, text: 'Vi ringer i morgen' });
+    const result = await gw.callTool('add_ticket_note', { ticketId: 51, text: 'Vi ringer i morgen' });
     expect(result.isError).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String((fetchImpl.mock.calls[0]![1] as RequestInit).body))).toMatchObject({ Slevel: 'Internal' });
   });
 
-  it('refuses the old visibility field, so a caller cannot send by an argument the tool no longer has', async () => {
+  it('cannot be turned into a reply by an argument: the note tool refuses any field that would send', async () => {
     const { gw, fetchImpl } = gateway({});
-    const result = await gw.callTool('add_ticket_message', { ticketId: 51, text: 'Tak', visibility: 'customer' });
-    expect(result.isError).toBe(true);
+    for (const extra of [{ sendToCustomer: true }, { visibility: 'customer' }] as Array<Record<string, string | boolean>>) {
+      const result = await gw.callTool('add_ticket_note', { ticketId: 51, text: 'Tak', ...extra });
+      expect(result.isError).toBe(true);
+    }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('is marked in the catalog as sending to someone outside the company', () => {
-    const entry = superofficeToolCatalog.find(tool => tool.name === 'add_ticket_message')!;
-    expect(entry.sendsToOutside).toBe(true);
-    expect(entry.description).toContain('outside the company');
-    expect(superofficeToolCatalog.filter(tool => tool.sendsToOutside).map(tool => tool.name)).toEqual(['add_ticket_message']);
+  it('goes to the customer only through send_ticket_reply, which is marked in name, description and catalog', () => {
+    const reply = superofficeToolCatalog.find(tool => tool.name === 'send_ticket_reply')!;
+    const note = superofficeToolCatalog.find(tool => tool.name === 'add_ticket_note')!;
+    expect(reply.sendsToOutside).toBe(true);
+    expect(reply.description).toContain('outside the company');
+    expect(note.sendsToOutside).toBe(false);
+    expect(note.description).toContain('nothing is sent');
+    expect(superofficeToolCatalog.filter(tool => tool.sendsToOutside).map(tool => tool.name)).toEqual(['send_ticket_reply']);
+    expect(superofficeToolCatalog.some(tool => tool.name === 'add_ticket_message')).toBe(false);
   });
 });

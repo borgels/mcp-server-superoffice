@@ -153,7 +153,6 @@ const ID_FIELDS = [
   'status',
   'kind',
   'visibility',
-  'sendToCustomer',
   'list',
 ] as const;
 

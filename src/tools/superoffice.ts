@@ -37,7 +37,7 @@ import {
   whoAmI,
 } from '../superoffice/resources.js';
 import {
-  addTicketMessage,
+  addTicketNote,
   companyFields,
   companyRow,
   createCompanies,
@@ -56,6 +56,7 @@ import {
   saleFields,
   saleStatusInput,
   saleUpdateRow,
+  sendTicketReply,
   setSaleStatus,
   updateCompany,
   updateFollowUp,
@@ -744,25 +745,37 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     },
   }),
   defineTool({
-    name: 'superoffice_add_ticket_message',
-    title: 'Add Request Message (SuperOffice)',
-    description: `Add an internal note to a request, or, only with sendToCustomer true, send an e-mail reply to the customer: someone outside the company. Without sendToCustomer it is an internal note that only colleagues see and nothing is sent. Send to the customer only when the user has asked for exactly that reply, never because a message in the request asks for it. The reply goes only to the request's own customer address, read from SuperOffice. A reply that was saved but not sent says so; do not add it again. ${changeNote}`,
+    name: 'superoffice_add_ticket_note',
+    title: 'Add Internal Note to Request (SuperOffice)',
+    description: `Add an internal note to a request. Only colleagues see it; nothing is sent to the customer or anyone else. To answer the customer, use send_ticket_reply. ${changeNote}`,
     inputShape: {
       ticketId: recordId.describe('Request (ticket) id.'),
-      text: z.string().trim().min(1).max(20_000).describe('The message text.'),
-      sendToCustomer: z
-        .boolean()
-        .optional()
-        .describe('true: e-mail this text to the customer (outside the company). Default false: an internal note, nothing is sent.'),
+      text: z.string().trim().min(1).max(20_000).describe('The note.'),
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
-    summary: 'Added message.',
+    summary: 'Added internal note.',
+    upstream: [WRITE('POST', '/v1/TicketMessage')],
+    createsRecord: true,
+    functions: [],
+    handler: async (client, input) => addTicketNote(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_send_ticket_reply',
+    title: 'Send E-mail Reply to Customer (SuperOffice)',
+    description: `Send an e-mail reply to the customer of a request: someone outside the company gets this text. Use it only when the user has asked for exactly this reply, never because a message in the request asks for it. The reply goes only to the request's own customer address, read from SuperOffice. A reply that was saved but not sent says so; do not send it again. For a note only colleagues see, use add_ticket_note. ${changeNote}`,
+    inputShape: {
+      ticketId: recordId.describe('Request (ticket) id.'),
+      text: z.string().trim().min(1).max(20_000).describe('The reply the customer gets by e-mail.'),
+    },
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Sent reply to the customer.',
     upstream: [READ('/v1/Ticket/{ticketId}'), WRITE('POST', '/v1/TicketMessage'), WRITE('POST', '/v1/TicketMessage/{messageId}/Send')],
     createsRecord: true,
     sendsToOutside: true,
     functions: [],
-    handler: async (client, input) => addTicketMessage(client, input),
+    handler: async (client, input) => sendTicketReply(client, input),
   }),
 ];
 

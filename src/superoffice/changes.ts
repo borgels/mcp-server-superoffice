@@ -561,13 +561,22 @@ function replyAddress(ticket: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-export async function addTicketMessage(
+/** An internal note on a request: only colleagues see it, and nothing is sent to anyone. */
+export async function addTicketNote(client: UpstreamClient, input: { ticketId: z.infer<typeof recordId>; text: string }): Promise<unknown> {
+  return addTicketMessage(client, { ...input, sendToCustomer: false });
+}
+
+/** A reply e-mailed to the request's own customer address, read from SuperOffice. */
+export async function sendTicketReply(client: UpstreamClient, input: { ticketId: z.infer<typeof recordId>; text: string }): Promise<unknown> {
+  return addTicketMessage(client, { ...input, sendToCustomer: true });
+}
+
+async function addTicketMessage(
   client: UpstreamClient,
-  input: { ticketId: z.infer<typeof recordId>; text: string; sendToCustomer?: boolean },
+  input: { ticketId: z.infer<typeof recordId>; text: string; sendToCustomer: boolean },
 ): Promise<unknown> {
   const ticketPath = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
-  // An internal note unless the caller said, in so many words, that the customer is to get it by e-mail.
-  const toCustomer = input.sendToCustomer === true;
+  const toCustomer = input.sendToCustomer;
   let to: string | undefined;
   let subject: string | undefined;
   if (toCustomer) {

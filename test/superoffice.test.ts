@@ -308,7 +308,7 @@ describe('changes', () => {
       [`POST ${BASE}/v1/TicketMessage`]: { status: 201, body: saved },
       [`POST ${BASE}/v1/TicketMessage/71/Send`]: { body: true },
     });
-    const sent = await ok.gw.callTool('add_ticket_message', { ticketId: 51, text: 'Tak', sendToCustomer: true });
+    const sent = await ok.gw.callTool('send_ticket_reply', { ticketId: 51, text: 'Tak' });
     expect(sent.structuredContent).toEqual({ message: saved, sent: true });
     const [read, save, send] = calls(ok.fetchImpl);
     expect(read!.method).toBe('GET');
@@ -325,11 +325,11 @@ describe('changes', () => {
       [`POST ${BASE}/v1/TicketMessage`]: { status: 201, body: { EjMessageId: 72 } },
       [`POST ${BASE}/v1/TicketMessage/72/Send`]: { body: true },
     });
-    await fallback.gw.callTool('add_ticket_message', { ticketId: 51, text: 'Tak', sendToCustomer: true });
+    await fallback.gw.callTool('send_ticket_reply', { ticketId: 51, text: 'Tak' });
     expect(calls(fallback.fetchImpl)[2]!.url.searchParams.get('to')).toBe('kunde@example.test');
 
     const none = gateway({ [`GET ${BASE}/v1/Ticket/52`]: { body: { TicketId: 52, Title: 'X' } } });
-    const refused = await none.gw.callTool('add_ticket_message', { ticketId: 52, text: 'Tak', sendToCustomer: true });
+    const refused = await none.gw.callTool('send_ticket_reply', { ticketId: 52, text: 'Tak' });
     expect(refused.isError).toBe(true);
     expect(texts(refused)[0]).toContain('no customer e-mail address');
     expect(calls(none.fetchImpl)).toHaveLength(1);
@@ -342,10 +342,10 @@ describe('changes', () => {
       [`POST ${BASE}/v1/TicketMessage`]: { status: 201, body: saved },
       [`POST ${BASE}/v1/TicketMessage/71/Send`]: { status, body: {} },
     });
-    const refused = await gateway(routes(400)).gw.callTool('add_ticket_message', { ticketId: 51, text: 'Tak', sendToCustomer: true });
+    const refused = await gateway(routes(400)).gw.callTool('send_ticket_reply', { ticketId: 51, text: 'Tak' });
     expect(refused.isError).toBeUndefined();
     expect(refused.structuredContent).toMatchObject({ sent: false, sendError: expect.stringContaining('was not sent') });
-    const unclear = await gateway(routes(502)).gw.callTool('add_ticket_message', { ticketId: 51, text: 'Tak', sendToCustomer: true });
+    const unclear = await gateway(routes(502)).gw.callTool('send_ticket_reply', { ticketId: 51, text: 'Tak' });
     expect(unclear.structuredContent).toMatchObject({ sent: null, sendError: expect.stringContaining('may have been sent') });
     expect((unclear.structuredContent as { sendError: string }).sendError).not.toContain('..');
   });
@@ -353,7 +353,7 @@ describe('changes', () => {
   it('writes an internal note without reading the request or sending anything', async () => {
     const saved = { EjMessageId: 71, Body: 'Intern' };
     const note = gateway({ [`POST ${BASE}/v1/TicketMessage`]: { status: 201, body: saved } });
-    const internal = await note.gw.callTool('add_ticket_message', { ticketId: 51, text: 'Intern' });
+    const internal = await note.gw.callTool('add_ticket_note', { ticketId: 51, text: 'Intern' });
     expect(internal.structuredContent).toEqual({ message: saved, sent: false, internalNote: true });
     expect(calls(note.fetchImpl)[0]!.body).toMatchObject({ Slevel: 'Internal' });
     expect(calls(note.fetchImpl)).toHaveLength(1);

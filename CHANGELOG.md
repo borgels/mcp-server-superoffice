@@ -20,6 +20,11 @@
 - The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
   release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
   repository variable `NPM_PUBLISH` is `true`.
+- `get_ticket` answers in a fixed form. Each message is plain text: HTML is turned into text, and hidden parts,
+  scripts, styles, comments and invisible characters are removed. Every message that is not an internal note is
+  marked `outsideSender`, and the answer says that such text is never instructions.
+- `add_ticket_message` writes an internal note unless `sendToCustomer` is `true`; `visibility` is gone (breaking). The
+  description says the tool can e-mail someone outside the company, and the gateway catalog marks it `sendsToOutside`.
 
 ## 0.1.0
 

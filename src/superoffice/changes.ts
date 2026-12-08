@@ -563,12 +563,14 @@ function replyAddress(ticket: Record<string, unknown>): string | undefined {
 
 export async function addTicketMessage(
   client: UpstreamClient,
-  input: { ticketId: z.infer<typeof recordId>; text: string; visibility: 'internal' | 'customer' },
+  input: { ticketId: z.infer<typeof recordId>; text: string; sendToCustomer?: boolean },
 ): Promise<unknown> {
   const ticketPath = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
+  // An internal note unless the caller said, in so many words, that the customer is to get it by e-mail.
+  const toCustomer = input.sendToCustomer === true;
   let to: string | undefined;
   let subject: string | undefined;
-  if (input.visibility === 'customer') {
+  if (toCustomer) {
     // Who gets the reply is read from the request first; without an address nothing is saved or sent.
     const ticket = record(nestedFailuresAsStatus(await client.get(ticketPath)));
     to = replyAddress(ticket);
@@ -581,11 +583,11 @@ export async function addTicketMessage(
         Ticket: { TicketId: idNumber(input.ticketId) },
         Body: input.text,
         Type: 'Plain',
-        Slevel: input.visibility === 'customer' ? 'External' : 'Internal',
+        Slevel: toCustomer ? 'External' : 'Internal',
       }),
     ),
   );
-  if (input.visibility !== 'customer') return { message, sent: false };
+  if (!toCustomer) return { message, sent: false, internalNote: true };
   const messageId = typeof message.EjMessageId === 'number' ? message.EjMessageId : undefined;
   if (messageId === undefined) {
     return { message, sent: false, sendError: 'The reply was saved, but SuperOffice gave no id for it, so it was not sent. Send it from SuperOffice; do not add it again.' };

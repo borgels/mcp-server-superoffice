@@ -155,6 +155,11 @@ export interface GatewayToolCatalogEntry {
    * (`broad`), false unless a tool declares it.
    */
   readonly broad: boolean;
+  /**
+   * True when the tool can send something to a party outside the company, such as an e-mail reply to a customer
+   * (`sendsToOutside` in the tool table). A host can give it only to roles that may write to customers.
+   */
+  readonly sendsToOutside: boolean;
 }
 
 export interface SuperofficeGatewayOptions extends Omit<SuperofficeClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv'> {
@@ -241,6 +246,7 @@ export const superofficeToolCatalog: readonly GatewayToolCatalogEntry[] = deepFr
     ...toGatewayDefinition(tool),
     upstream: tool.upstream.map(operation => ({ ...operation })),
     broad: tool.broad === true,
+    sendsToOutside: tool.sendsToOutside === true,
   })),
 );
 

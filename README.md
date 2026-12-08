@@ -35,7 +35,7 @@ Reads (20):
 | `superoffice_describe_fields` | The tenant's own fields (user-defined and extra fields) on companies, persons, sales, projects, follow-ups or requests: key, label, type, list, mandatory (fixed form). |
 | `superoffice_describe_table`, `superoffice_get_table_row` | The columns of one of the tenant's own tables (custom object, `y_...`), and one row by id. |
 
-Changes (21, off unless writes are enabled):
+Changes (20, off unless writes are enabled):
 
 | Tool | Purpose |
 |---|---|

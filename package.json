@@ -1,6 +1,6 @@
 {
   "name": "mcp-server-superoffice",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.borgels/mcp-server-superoffice",
   "description": "Unofficial MCP server for SuperOffice CRM Online: companies, persons, sales, follow-ups, projects and requests.",
   "type": "module",

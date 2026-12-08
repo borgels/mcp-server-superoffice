@@ -193,6 +193,29 @@ export function auditTarget(input: unknown): Record<string, unknown> | undefined
   return target;
 }
 
+/** The id fields of the records a write creates, as SuperOffice names them on the entity it answers with. */
+const CREATED_ID_FIELDS = ['ContactId', 'PersonId', 'SaleId', 'AppointmentId', 'ProjectId', 'TicketId', 'EjMessageId'] as const;
+
+/**
+ * The ids of the records a create tool made, from its answer: the entity's own id field at the top, or in the parts a
+ * combined answer has (`ticket`, `message`). Only positive whole numbers are taken, as strings; undefined when none.
+ */
+export function createdIds(result: unknown): Record<string, string> | undefined {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined;
+  const top = result as Record<string, unknown>;
+  const found: Record<string, string> = {};
+  for (const part of [top, top.ticket, top.message]) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+    for (const field of CREATED_ID_FIELDS) {
+      const value = (part as Record<string, unknown>)[field];
+      if (found[field] === undefined && typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+        found[field] = String(value);
+      }
+    }
+  }
+  return Object.keys(found).length > 0 ? found : undefined;
+}
+
 function hashValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }

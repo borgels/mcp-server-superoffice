@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A filter value with a backslash or a control character is refused before anything is sent, until SuperOffice's
+  escaping of those has been tried against a tenant.
+- A refused request (400, 422) names the fields SuperOffice called wrong, only names in the form of an identifier and
+  never the vendor's message.
+- The audit log's finish record has the id of a record a create tool made (`created`).
+- The base URL must be one of the Online environments' web API hosts, not any host on superoffice.com.
+- `list_users` asks for the users list's own columns (`associateDbId`, name, user name, email, role, active).
+- A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
+  RangeError.
+
 ## 0.1.0
 
 First version, for SuperOffice CRM Online's REST API (`/api/v1`), with the shared baseline of the server template

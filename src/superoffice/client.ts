@@ -1,5 +1,13 @@
 import { ConfigError, readEnvBoolean, readEnvInteger, readEnvString, type Env } from '../config-env.js';
-import { SuperofficeHttpError, describeUrl, parseRetryAfterMs, requestIdFrom, SecretRedactor, UpstreamRedirectError } from '../errors.js';
+import {
+  SuperofficeHttpError,
+  describeUrl,
+  invalidFieldNames,
+  parseRetryAfterMs,
+  requestIdFrom,
+  SecretRedactor,
+  UpstreamRedirectError,
+} from '../errors.js';
 import { USER_AGENT } from '../version.js';
 
 export interface SuperofficeClientOptions {
@@ -57,6 +65,13 @@ export const API_KEY_HEADER = 'Authorization';
  * for local mocks.
  */
 export const UPSTREAM_HOST_SUFFIXES: readonly string[] = ['superoffice.com'];
+
+/**
+ * The web API hosts of SuperOffice's Online environments, as the webapi_url claim gives them: production (online,
+ * online2, online3 ..., app), development (sod, sod2 ..., app-sod) and stage (stage, qaonline, app-stage). Any other
+ * host on superoffice.com (the marketing site, a login page) is refused unless SUPEROFFICE_ALLOW_CUSTOM_BASE_URL is set.
+ */
+export const SUPEROFFICE_ONLINE_HOST = /^(?:online\d{0,2}|sod\d{0,2}|stage\d{0,2}|qaonline\d{0,2}|app|app-sod|app-stage)\.superoffice\.com$/;
 
 /**
  * The writes this server sends, by method and path below the tenant's API address. Anything else is refused before a
@@ -275,13 +290,16 @@ export class SuperofficeClient implements UpstreamClient {
       }
 
       if (!response.ok) {
-        // The body is the vendor's text: it is never read into an error, a result or an audit record.
-        await discardBody(response);
+        // The body is the vendor's text: it is never put into an error, a result or an audit record. Of a refused
+        // request (400, 422) only the names of the fields it calls wrong are kept, in the form of an identifier.
+        const fields = response.status === 400 || response.status === 422 ? await refusedFieldNames(response) : undefined;
+        if (fields === undefined) await discardBody(response);
         throw new SuperofficeHttpError({
           status: response.status,
           url: describeUrl(url),
           retryAfter: response.headers.get('retry-after') ?? undefined,
           requestId: requestIdFrom(response.headers),
+          fields,
         });
       }
 
@@ -498,6 +516,24 @@ async function readUpTo(response: Response, limit: number): Promise<{ bytes: Uin
   return { bytes, exceeded };
 }
 
+/** Largest body of a refused request read for its field names. */
+const REFUSED_BODY_LIMIT = 64 * 1024;
+
+/**
+ * The field names a refused request's body calls wrong (invalidFieldNames), reading at most REFUSED_BODY_LIMIT bytes.
+ * Anything that goes wrong while reading gives no names; the error is then the status alone.
+ */
+async function refusedFieldNames(response: Response): Promise<string[]> {
+  try {
+    const { bytes, exceeded } = await readUpTo(response, REFUSED_BODY_LIMIT);
+    if (exceeded) return [];
+    return invalidFieldNames(JSON.parse(new TextDecoder().decode(bytes)) as unknown);
+  } catch {
+    await discardBody(response);
+    return [];
+  }
+}
+
 async function discardBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel();
@@ -580,18 +616,14 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (
-    UPSTREAM_HOST_SUFFIXES.length === 0 ||
-    allowCustomHost ||
-    UPSTREAM_HOST_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))
-  ) {
+  if (allowCustomHost || SUPEROFFICE_ONLINE_HOST.test(host)) {
     return;
   }
 
   // The host is not quoted: it is a configuration value.
   throw new ConfigError(
-    `Refusing to send the access token to that host: SUPEROFFICE_BASE_URL must be on ${UPSTREAM_HOST_SUFFIXES.join(', ')}. ` +
-      'Set SUPEROFFICE_ALLOW_CUSTOM_BASE_URL=true to allow another host.',
+    'Refusing to send the access token to that host: SUPEROFFICE_BASE_URL must be a SuperOffice Online web API host on ' +
+      `${UPSTREAM_HOST_SUFFIXES.join(', ')} (online, sod or stage). Set SUPEROFFICE_ALLOW_CUSTOM_BASE_URL=true to allow another host.`,
   );
 }
 

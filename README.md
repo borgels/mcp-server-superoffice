@@ -58,7 +58,7 @@ The client sends only the writes on a fixed list (`ALLOWED_WRITES` in `src/super
 SuperOffice CRM Online uses OAuth 2.0 / OpenID Connect (authorization code flow) for an application registered at the [SuperOffice developer portal](https://docs.superoffice.com/en/developer-portal/). The server does not run the sign-in itself; it takes the result:
 
 - `SUPEROFFICE_ACCESS_TOKEN`: the user's access token, sent as `Authorization: Bearer`. It lasts one hour. A host that embeds the server renews it with the refresh token and creates a new gateway with the new token; the standalone server must be restarted with a new token.
-- `SUPEROFFICE_BASE_URL`: the tenant's web API address, as the `webapi_url` claim of the id token gives it, for example `https://online.superoffice.com/Cust12345/api` (`sod` for the development environment, `stage` for stage). It must be an address on `superoffice.com` that ends in `/{tenant}/api`.
+- `SUPEROFFICE_BASE_URL`: the tenant's web API address, as the `webapi_url` claim of the id token gives it, for example `https://online.superoffice.com/Cust12345/api` (`sod` for the development environment, `stage` for stage). It must be on one of the Online environments' web API hosts (`online`, `online2` ..., `app`; `sod`, `sod2` ..., `app-sod`; `stage`, `qaonline`, `app-stage`, all on `superoffice.com`) and end in `/{tenant}/api`.
 
 The token is sent only to that address, and redirects are never followed.
 
@@ -136,7 +136,7 @@ Configuration is read from the environment (see `.env.example`). Invalid numbers
 |---|---|---|
 | `SUPEROFFICE_ACCESS_TOKEN` | – | **Required.** The user's OAuth access token. |
 | `SUPEROFFICE_BASE_URL` | – | **Required.** The tenant's web API address (`webapi_url`). Must be `https` on `superoffice.com` (loopback `http` is allowed for local mocks). |
-| `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL outside `superoffice.com` (an on-site installation). |
+| `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL on another host than the Online web API hosts (an on-site installation). |
 | `SUPEROFFICE_TIMEOUT_MS` | `30000` | Timeout per request attempt. |
 | `SUPEROFFICE_MAX_CONCURRENCY` | `4` | Maximum concurrent upstream requests. |
 | `SUPEROFFICE_MAX_RESPONSE_BYTES` | `10485760` | Largest response body read (at most 100 MB). |

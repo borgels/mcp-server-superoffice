@@ -25,13 +25,33 @@ export function idNumber(value: RecordId): number {
   return Number(idText(value));
 }
 
-/** A date as YYYY-MM-DD. */
-export const isoDateInput = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD');
+/** True for a date that exists in the calendar (no 2026-02-30), from year 1900 to 9999. */
+export function isCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (year < 1900 || month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** True for a local date and time (YYYY-MM-DDTHH:MM, seconds optional) that exists. */
+export function isLocalDateTime(value: string): boolean {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+  if (!match) return false;
+  return isCalendarDate(match[1]!) && Number(match[2]) < 24 && Number(match[3]) < 60 && Number(match[4] ?? 0) < 60;
+}
+
+/** A date as YYYY-MM-DD that exists in the calendar. */
+export const isoDateInput = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD')
+  .refine(isCalendarDate, 'a date that exists, as YYYY-MM-DD');
 
 /** A local date and time as YYYY-MM-DDTHH:MM (seconds optional), in the tenant's time zone. */
 export const localDateTimeInput = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/, 'a local date and time as YYYY-MM-DDTHH:MM');
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/, 'a local date and time as YYYY-MM-DDTHH:MM')
+  .refine(isLocalDateTime, 'a date and time that exist, as YYYY-MM-DDTHH:MM');
 
 /** An amount as a decimal string with at most two decimals ("12400.50"). */
 export const amountInput = z.string().regex(/^\d{1,13}(\.\d{1,2})?$/, 'an amount such as "12400.50"');
@@ -91,8 +111,24 @@ export function elementValues(value: unknown): string[] {
   return value.map(entry => text(record(entry).Value)).filter((entry): entry is string => entry !== null);
 }
 
-/** A string for an OData filter: in single quotes, a quote doubled. */
+/**
+ * What a filter value may not hold: a backslash, and control characters (C0, DEL, C1 and the Unicode line and
+ * paragraph separators). How SuperOffice's archive filter parser treats a backslash is not documented, so a value with
+ * one is refused rather than guessed at.
+ */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_FILTER_TEXT = /[\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/**
+ * A string for an OData filter: in single quotes, a quote doubled. A value with a backslash or a control character is
+ * refused before anything is sent, until the escaping of those has been tried against a tenant.
+ */
 export function odataString(value: string): string {
+  if (UNSAFE_FILTER_TEXT.test(value)) {
+    throw new Error(
+      'Refused: search text may not contain a backslash, a line break or another control character. Nothing was sent.',
+    );
+  }
   return `'${value.replace(/'/g, "''")}'`;
 }
 

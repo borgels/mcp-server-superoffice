@@ -57,12 +57,11 @@ describe('batch tools through the gateway', () => {
     expect(texts(result)[0]).toContain('All 3 rows were carried out.');
   });
 
-  it('reads and changes each sale on its own, and a partly refused batch is not an error and says what happened', async () => {
+  it('changes each sale with one PATCH of its own fields, and a partly refused batch is not an error and says what happened', async () => {
     const { gw, fetchImpl } = gateway({
-      [`GET ${BASE}/v1/Sale/901`]: { body: { SaleId: 901, Amount: 5 } },
-      [`PUT ${BASE}/v1/Sale/901`]: { body: { SaleId: 901, Amount: 10 } },
-      [`GET ${BASE}/v1/Sale/903`]: { body: { SaleId: 903, Amount: 5 } },
-      [`PUT ${BASE}/v1/Sale/903`]: { status: 500, body: {} },
+      [`PATCH ${BASE}/v1/Sale/901`]: { body: { SaleId: 901, Amount: 10 } },
+      [`PATCH ${BASE}/v1/Sale/902`]: { status: 400, body: {} },
+      [`PATCH ${BASE}/v1/Sale/903`]: { status: 500, body: {} },
     });
     const result = await gw.callTool('update_sales', {
       items: [
@@ -71,10 +70,10 @@ describe('batch tools through the gateway', () => {
         { saleId: '903', amount: '30.00' },
       ],
     });
-    // 902 cannot be read (404): nothing is sent for it.
-    expect(fetchImpl).toHaveBeenCalledTimes(5);
-    const puts = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'PUT');
-    expect(JSON.parse(String(puts[0]?.[1]?.body))).toEqual({ SaleId: 901, Amount: 10 });
+    // No read first: one request per row. 902 is refused (400): nothing was changed for it.
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.method === 'PATCH')).toBe(true);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual([{ op: 'replace', path: '/Amount', value: 10 }]);
     expect(result.isError).toBeUndefined();
     const data = result.structuredContent as { items: Array<{ status: string }> };
     expect(data.items.map(i => i.status)).toEqual(['ok', 'failed', 'unknown']);

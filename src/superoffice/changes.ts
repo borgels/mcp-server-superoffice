@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { BatchRowNotSentError, rowWrite, runBatch, type BatchOutcome } from '../batch.js';
+import { rowWrite, runBatch, type BatchOutcome } from '../batch.js';
 import { formatUnknownError, nestedFailuresAsStatus, nestedFailureText, SuperofficeHttpError } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import type { UpstreamClient } from './client.js';
@@ -8,8 +8,10 @@ import { SALE_STATUSES, TICKET_STATUSES, type SaleStatus, type TicketStatus } fr
 import { amountInput, idNumber, idText, isoDateInput, localDateTimeInput, recordId, record, text } from './values.js';
 
 /**
- * Changes. A new record is posted as the fields given (SuperOffice fills in its own defaults); a change reads the record,
- * sets only the fields given and puts it back whole, as SuperOffice's REST API documents for its entities. Nothing here
+ * Changes. A new record is posted as the fields given (SuperOffice fills in its own defaults); a change is a JSON Patch
+ * (RFC 6902) of only the fields given, sent with PATCH as SuperOffice's REST API documents for its entities, so a
+ * colleague's change to another field at the same time is kept, and a change costs one request. Only a change of a
+ * phone, e-mail or web address reads the record first, to know whether there is a first one to replace. Nothing here
  * deletes a company, a person, a sale, a project or a request, and nothing touches users, roles, lists or settings
  * (the client refuses every other write, see ALLOWED_WRITES). The only delete is of a planned follow-up that is not
  * done and has no other participants, checked right before the delete.
@@ -58,6 +60,41 @@ function withFirstElement(list: unknown, value: string): unknown[] {
   return elements;
 }
 
+/** One operation of a JSON Patch (RFC 6902). SuperOffice takes paths with a leading slash, case insensitive. */
+export type PatchOperation = { op: 'replace' | 'add'; path: string; value: unknown };
+
+/** A replace for every top-level field of a partial entity body. */
+function replaceOps(body: Record<string, unknown>): PatchOperation[] {
+  return Object.entries(body).map(([field, value]) => ({ op: 'replace', path: `/${field}`, value }));
+}
+
+/** Replace the value of the first element of a list of entity elements (phones, emails, urls), or add one. */
+function firstElementOp(field: string, current: unknown, value: string): PatchOperation {
+  return Array.isArray(current) && current.length > 0
+    ? { op: 'replace', path: `/${field}/0/Value`, value }
+    : { op: 'add', path: `/${field}/-`, value: { Value: value } };
+}
+
+/**
+ * Change an entity with one PATCH of the fields in `body`, plus the first element of each list in `lists` that has a
+ * value. Only when a list is to change is the entity read first (one GET), to know whether it has a first element.
+ */
+async function patchEntity(
+  client: UpstreamClient,
+  path: string,
+  body: Record<string, unknown>,
+  lists: Array<[field: string, value: string | undefined]> = [],
+): Promise<unknown> {
+  const ops = replaceOps(body);
+  const changedLists = lists.filter((entry): entry is [string, string] => entry[1] !== undefined);
+  if (changedLists.length > 0) {
+    const current = record(nestedFailuresAsStatus(await client.get(path)));
+    for (const [field, value] of changedLists) ops.push(firstElementOp(field, current[field], value));
+  }
+  if (ops.length === 0) throw new Error('Refused: no field to change was given. Nothing was sent.');
+  return nestedFailuresAsStatus(await client.patch(path, ops));
+}
+
 function applyCompanyFields(entity: Record<string, unknown>, input: CompanyFields): Record<string, unknown> {
   const next = { ...entity };
   if (input.name !== undefined) next.Name = input.name;
@@ -82,8 +119,12 @@ export async function updateCompany(
   input: CompanyFields & { companyId: z.infer<typeof recordId> },
 ): Promise<unknown> {
   const path = `/v1/Contact/${encodePathParam(idText(input.companyId), 'companyId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  return nestedFailuresAsStatus(await client.put(path, applyCompanyFields(current, input)));
+  const { phone, email, website, ...fields } = input;
+  return patchEntity(client, path, applyCompanyFields({}, fields), [
+    ['Phones', phone],
+    ['Emails', email],
+    ['Urls', website],
+  ]);
 }
 
 /** Our text for a row's error, redacted with the call's redactor. */
@@ -148,8 +189,12 @@ export async function createPerson(
 
 export async function updatePerson(client: UpstreamClient, input: PersonFields & { personId: z.infer<typeof recordId> }): Promise<unknown> {
   const path = `/v1/Person/${encodePathParam(idText(input.personId), 'personId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  return nestedFailuresAsStatus(await client.put(path, applyPersonFields(current, input)));
+  const { email, phone, mobile, ...fields } = input;
+  return patchEntity(client, path, applyPersonFields({}, fields), [
+    ['Emails', email],
+    ['OfficePhones', phone],
+    ['MobilePhones', mobile],
+  ]);
 }
 
 export async function movePerson(
@@ -245,19 +290,24 @@ export async function updateFollowUp(
   },
 ): Promise<unknown> {
   const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  const next = { ...current };
-  if (input.title !== undefined) next.Title = input.title;
-  if (input.text !== undefined) next.Description = input.text;
-  if (input.start !== undefined) next.StartDate = seconds(input.start);
-  if (input.end !== undefined) next.EndDate = seconds(input.end);
-  if (input.completed !== undefined) next.Completed = input.completed ? 'Completed' : 'NotStarted';
-  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
-  if (input.location !== undefined) next.Location = input.location;
-  const start = text(next.StartDate);
-  const end = text(next.EndDate);
-  if (start && end && end < start) throw new Error('Refused: the end is before the start. Nothing was sent.');
-  return nestedFailuresAsStatus(await client.put(path, next));
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) body.Title = input.title;
+  if (input.text !== undefined) body.Description = input.text;
+  if (input.start !== undefined) body.StartDate = seconds(input.start);
+  if (input.end !== undefined) body.EndDate = seconds(input.end);
+  if (input.completed !== undefined) body.Completed = input.completed ? 'Completed' : 'NotStarted';
+  if (input.ownerAssociateId !== undefined) body.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.location !== undefined) body.Location = input.location;
+  if (input.start !== undefined && input.end !== undefined) {
+    if (seconds(input.end) < seconds(input.start)) throw new Error('Refused: the end is before the start. Nothing was sent.');
+  } else if (input.start !== undefined || input.end !== undefined) {
+    // Only one end of the time moves: the other is read, so a follow-up never ends before it starts.
+    const current = record(nestedFailuresAsStatus(await client.get(path)));
+    const start = text(body.StartDate) ?? text(current.StartDate);
+    const end = text(body.EndDate) ?? text(current.EndDate);
+    if (start && end && end < start) throw new Error('Refused: the end is before the start. Nothing was sent.');
+  }
+  return patchEntity(client, path, body);
 }
 
 /**
@@ -347,8 +397,8 @@ export const saleUpdateRow = z.strictObject({ saleId: recordId.describe('Sale id
 
 export async function updateSale(client: UpstreamClient, input: z.infer<typeof saleUpdateRow>): Promise<unknown> {
   const path = `/v1/Sale/${encodePathParam(idText(input.saleId), 'saleId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  return nestedFailuresAsStatus(await client.put(path, applySaleFields(current, input)));
+  const { saleId: _saleId, ...fields } = input;
+  return patchEntity(client, path, applySaleFields({}, fields));
 }
 
 export async function updateSales(client: UpstreamClient, input: { items: Array<z.infer<typeof saleUpdateRow>> }): Promise<BatchOutcome> {
@@ -358,16 +408,11 @@ export async function updateSales(client: UpstreamClient, input: { items: Array<
       const { saleId: _saleId, ...fields } = item;
       return Object.values(fields).every(value => value === undefined) ? 'no field to change' : undefined;
     },
+    // One PATCH per row, of the row's fields only: no read first.
     sendOne: async item => {
       const path = `/v1/Sale/${encodePathParam(idText(item.saleId), 'saleId')}`;
-      // The read comes first and changes nothing: a failure there certainly sent nothing.
-      const current = await client.get(path).then(
-        answer => record(nestedFailuresAsStatus(answer)),
-        (error: unknown) => {
-          throw new BatchRowNotSentError(`the sale could not be read (${nestedFailureText(error)})`);
-        },
-      );
-      return rowWrite(client.put(path, applySaleFields(current, item))).then(nestedFailuresAsStatus);
+      const { saleId: _saleId, ...fields } = item;
+      return rowWrite(client.patch(path, replaceOps(applySaleFields({}, fields)))).then(nestedFailuresAsStatus);
     },
     describeError,
   });
@@ -390,16 +435,15 @@ export async function setSaleStatus(
   input: { saleId: z.infer<typeof recordId>; status: SaleStatus; reasonId?: z.infer<typeof recordId>; saleDate?: string; amount?: string },
 ): Promise<unknown> {
   const path = `/v1/Sale/${encodePathParam(idText(input.saleId), 'saleId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  const next = applySaleFields(current, { saleDate: input.saleDate, amount: input.amount });
-  next.Status = SALE_STATUS_TEXT[input.status];
+  const body = applySaleFields({}, { saleDate: input.saleDate, amount: input.amount });
+  body.Status = SALE_STATUS_TEXT[input.status];
   if (input.reasonId !== undefined) {
     const reason = { Id: idNumber(input.reasonId) };
-    if (input.status === 'sold') next.ReasonSold = reason;
-    else if (input.status === 'lost') next.Reason = reason;
-    else if (input.status === 'stalled') next.ReasonStalled = reason;
+    if (input.status === 'sold') body.ReasonSold = reason;
+    else if (input.status === 'lost') body.Reason = reason;
+    else if (input.status === 'stalled') body.ReasonStalled = reason;
   }
-  return nestedFailuresAsStatus(await client.put(path, next));
+  return patchEntity(client, path, body);
 }
 
 // ---- Projects -----------------------------------------------------------------------------------------------------
@@ -438,8 +482,7 @@ export async function createProject(client: UpstreamClient, input: ProjectFields
 
 export async function updateProject(client: UpstreamClient, input: ProjectFields & { projectId: z.infer<typeof recordId> }): Promise<unknown> {
   const path = `/v1/Project/${encodePathParam(idText(input.projectId), 'projectId')}`;
-  const current = record(nestedFailuresAsStatus(await client.get(path)));
-  return nestedFailuresAsStatus(await client.put(path, applyProjectFields(current, input)));
+  return patchEntity(client, path, applyProjectFields({}, input));
 }
 
 // ---- Requests (tickets) -------------------------------------------------------------------------------------------
@@ -490,13 +533,13 @@ export async function updateTicket(
   },
 ): Promise<unknown> {
   const path = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
-  const next = { ...record(nestedFailuresAsStatus(await client.get(path))) };
-  if (input.title !== undefined) next.Title = input.title;
-  if (input.status !== undefined) next.BaseStatus = TICKET_STATUS_TEXT[input.status];
-  if (input.categoryId !== undefined) next.Category = { TicketCategoryId: idNumber(input.categoryId) };
-  if (input.priorityId !== undefined) next.Priority = { TicketPriorityId: idNumber(input.priorityId) };
-  if (input.ownerAssociateId !== undefined) next.OwnedBy = { AssociateId: idNumber(input.ownerAssociateId) };
-  return nestedFailuresAsStatus(await client.put(path, next));
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) body.Title = input.title;
+  if (input.status !== undefined) body.BaseStatus = TICKET_STATUS_TEXT[input.status];
+  if (input.categoryId !== undefined) body.Category = { TicketCategoryId: idNumber(input.categoryId) };
+  if (input.priorityId !== undefined) body.Priority = { TicketPriorityId: idNumber(input.priorityId) };
+  if (input.ownerAssociateId !== undefined) body.OwnedBy = { AssociateId: idNumber(input.ownerAssociateId) };
+  return patchEntity(client, path, body);
 }
 
 /**

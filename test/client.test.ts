@@ -345,11 +345,11 @@ describe('retries and concurrency', () => {
     expect(permanent).toHaveBeenCalledTimes(1);
   });
 
-  it('never retries POST or PUT', async () => {
+  it('never retries POST or PATCH', async () => {
     const fetchImpl = makeFetch(() => jsonResponse({}, 503));
     const client = makeClient(fetchImpl);
     await expect(client.post('/v1/Contact', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
-    await expect(client.put('/v1/Contact/1', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
+    await expect(client.patch('/v1/Contact/1', [])).rejects.toBeInstanceOf(SuperofficeHttpError);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
 
     const failing = makeFetch(() => {

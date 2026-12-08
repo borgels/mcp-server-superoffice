@@ -11,6 +11,11 @@
 - `list_users` asks for the users list's own columns (`associateDbId`, name, user name, email, role, active).
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
+- Changes are sent as a JSON Patch (RFC 6902) of only the fields given, with PATCH, instead of reading the record and
+  putting it back whole. A colleague's change to another field at the same time is kept, and a change costs one
+  request: `update_sales` sends one PATCH per row and no read. Only a change of a phone, e-mail or web address reads
+  the record first (to replace its first element or add one), and a follow-up whose start or end alone moves is read
+  to check that it does not end before it starts. PUT is no longer among the writes the client sends.
 
 ## 0.1.0
 

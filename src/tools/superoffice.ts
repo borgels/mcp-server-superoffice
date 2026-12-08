@@ -482,7 +482,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated company.',
-    upstream: [READ('/v1/Contact/{companyId}'), WRITE('PUT', '/v1/Contact/{companyId}')],
+    upstream: [READ('/v1/Contact/{companyId}'), WRITE('PATCH', '/v1/Contact/{companyId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'companyId');
@@ -521,7 +521,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated person.',
-    upstream: [READ('/v1/Person/{personId}'), WRITE('PUT', '/v1/Person/{personId}')],
+    upstream: [READ('/v1/Person/{personId}'), WRITE('PATCH', '/v1/Person/{personId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'personId');
@@ -584,7 +584,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated follow-up.',
-    upstream: [READ('/v1/Appointment/{appointmentId}'), WRITE('PUT', '/v1/Appointment/{appointmentId}')],
+    upstream: [READ('/v1/Appointment/{appointmentId}'), WRITE('PATCH', '/v1/Appointment/{appointmentId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'appointmentId');
@@ -630,7 +630,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated sale.',
-    upstream: [READ('/v1/Sale/{saleId}'), WRITE('PUT', '/v1/Sale/{saleId}')],
+    upstream: [WRITE('PATCH', '/v1/Sale/{saleId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'saleId');
@@ -646,7 +646,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated sales.',
-    upstream: [READ('/v1/Sale/{saleId}'), WRITE('PUT', '/v1/Sale/{saleId}')],
+    upstream: [WRITE('PATCH', '/v1/Sale/{saleId}')],
     batch: { maxItems: 200, itemLogFields: ['saleId', 'amount', 'saleDate', 'stageId', 'probability', 'ownerAssociateId'] },
     functions: [],
     handler: async (client, input) => updateSales(client, input),
@@ -659,7 +659,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Set sale status.',
-    upstream: [READ('/v1/Sale/{saleId}'), WRITE('PUT', '/v1/Sale/{saleId}')],
+    upstream: [WRITE('PATCH', '/v1/Sale/{saleId}')],
     functions: [],
     handler: async (client, input) => setSaleStatus(client, input),
   }),
@@ -688,7 +688,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated project.',
-    upstream: [READ('/v1/Project/{projectId}'), WRITE('PUT', '/v1/Project/{projectId}')],
+    upstream: [WRITE('PATCH', '/v1/Project/{projectId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'projectId');
@@ -730,7 +730,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated request.',
-    upstream: [READ('/v1/Ticket/{ticketId}'), WRITE('PUT', '/v1/Ticket/{ticketId}')],
+    upstream: [WRITE('PATCH', '/v1/Ticket/{ticketId}')],
     functions: [],
     handler: async (client, input) => {
       someField(input, 'ticketId');

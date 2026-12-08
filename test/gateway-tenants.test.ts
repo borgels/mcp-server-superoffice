@@ -207,18 +207,20 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   update_project: { projectId: '61', statusId: '2' },
   create_ticket: { title: 'Fejl i levering', message: 'Kunden ringede.' },
   update_ticket: { ticketId: '51', status: 'closed' },
-  add_ticket_message: { ticketId: '51', text: 'Tak, vi ser på det.', visibility: 'internal' },
+  add_ticket_note: { ticketId: '51', text: 'Kunden ringer igen i morgen.' },
+  send_ticket_reply: { ticketId: '51', text: 'Tak, vi ser på det.' },
 };
 
 /** What every request in the catalog test is answered with: enough for each tool to make all its requests. */
-const SAMPLE_ANSWER = { ok: true, Type: 'inDiary', Completed: 'NotStarted', Participants: [], TicketId: 51, EjMessageId: 71 };
+const SAMPLE_ANSWER = { ok: true, Type: 'inDiary', Completed: 'NotStarted', Participants: [], TicketId: 51, EjMessageId: 71, FromAddress: 'kunde@example.test' };
 
 describe('tool catalog', () => {
   it('lists every registered tool, matching the gateway definitions', async () => {
     expect(superofficeToolCatalog.map(entry => entry.name)).toEqual(superofficeGatewayTools.map(tool => tool.name));
     for (const entry of superofficeToolCatalog) {
-      const { upstream, broad, ...definition } = entry;
+      const { upstream, broad, sendsToOutside, ...definition } = entry;
       expect(typeof broad).toBe('boolean');
+      expect(sendsToOutside).toBe(entry.name === 'send_ticket_reply');
       if (broad) expect(entry.riskLevel).toBe('read');
       expect(definition).toEqual(superofficeGatewayTools.find(tool => tool.name === entry.name));
       expect(upstream.length).toBeGreaterThan(0);

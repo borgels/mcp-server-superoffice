@@ -27,13 +27,13 @@ Reads (17):
 | `superoffice_find_followups` | Find meetings and tasks by owner, company, sale, period and whether they are done. |
 | `superoffice_get_followup` | One meeting or task. |
 | `superoffice_find_tickets` | Find requests (Service tickets) by title, status, company or person. |
-| `superoffice_get_ticket` | One request with its messages. |
+| `superoffice_get_ticket` | One request with its messages in a fixed form. Each message is plain text (markup, hidden parts, scripts and invisible characters removed); every message that is not an internal note is marked `outsideSender`, since the customer or anyone who e-mailed the request may have written it. |
 | `superoffice_find_projects` | Find projects by name. |
 | `superoffice_get_project` | One project. |
 | `superoffice_list_users` | The users (associates) of the tenant, to find an owner's associate id. |
 | `superoffice_list_values` | The values of a named list (stages, categories, reasons, currencies, ...). |
 
-Changes (20, off unless writes are enabled):
+Changes (21, off unless writes are enabled):
 
 | Tool | Purpose |
 |---|---|
@@ -49,7 +49,8 @@ Changes (20, off unless writes are enabled):
 | `superoffice_set_sale_status` | Mark a sale sold, lost, stalled or open again, with the reason. |
 | `superoffice_create_project`, `superoffice_update_project` | Create or change a project. |
 | `superoffice_create_ticket`, `superoffice_update_ticket` | Create a request with its first text; close or reopen it, change its category, priority or owner. |
-| `superoffice_add_ticket_message` | Add an internal note to a request, or a reply that SuperOffice sends to the customer of the request: the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. |
+| `superoffice_add_ticket_note` | Add an internal note to a request. Only colleagues see it; nothing is sent. |
+| `superoffice_send_ticket_reply` | Send a reply by e-mail to the customer of the request (outside the company): the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. Marked `sendsToOutside` in the gateway catalog. |
 
 The client sends only the writes on a fixed list (`ALLOWED_WRITES` in `src/superoffice/client.ts`): nothing reaches users, roles, lists, field layouts, settings or merges, and no company, person, sale, project or request is deleted.
 

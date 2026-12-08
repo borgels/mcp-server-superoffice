@@ -14,7 +14,7 @@ export interface SuperofficeClientOptions {
   /**
    * OAuth access token of the signed-in SuperOffice user (sent as a Bearer token). When omitted, read from
    * SUPEROFFICE_ACCESS_TOKEN in `credentialEnv`. SuperOffice access tokens last one hour; renewing them with the
-   * refresh token is the host's job (see README).
+   * refresh token is the host's job (see docs/configuration.md).
    */
   accessToken?: string;
   /**

@@ -41,7 +41,7 @@ opened, so check your changes before you push.
 
 - Credentials come from the server environment, never from tool arguments.
 - Do not weaken the authentication, per-user isolation, write gates or
-  redaction described in the README and SECURITY.md.
+  redaction described in docs/security.md and SECURITY.md.
 - Add or update tests for every change.
 
 ## License

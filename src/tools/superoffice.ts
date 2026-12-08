@@ -68,6 +68,7 @@ import {
   type FollowUpRow,
 } from '../superoffice/changes.js';
 import { isoDateInput, localDateTimeInput, pageShape, recordId } from '../superoffice/values.js';
+import { customerHistory, forecastOutputShape, myDay, salesForecast, staleSales, ticketQueue } from '../superoffice/domain.js';
 import {
   customFieldsInput,
   customObjectName,
@@ -502,6 +503,100 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     handler: async (client, input) => getCustomObjectRow(client, input),
   }),
 
+  defineTool({
+    name: 'superoffice_my_day',
+    title: 'My Day (SuperOffice)',
+    description:
+      "One user's day in one call: follow-ups today and overdue ones not done, open sales whose closing date has passed, and the user's active requests. Default: the signed-in user and today (UTC; give today for the tenant's own date).",
+    inputShape: {
+      ownerAssociateId: recordId.optional().describe('Whose day (associate id). Default: the signed-in user.'),
+      today: isoDateInput.optional().describe("Today's date, YYYY-MM-DD. Default: today in UTC."),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched the day.',
+    upstream: [READ('/v1/User/currentPrincipal'), READ('/v1/Appointment'), READ('/v1/Sale'), READ('/v1/Ticket')],
+    functions: [],
+    handler: async (client, input) => myDay(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_sales_forecast',
+    title: 'Sales Forecast (SuperOffice)',
+    description:
+      'Won, lost, open (with weighted amount) and stalled sales by month of the closing date and by salesperson, for a period of up to 24 months, optionally for one salesperson. Amounts are summed only when all sales have the same currency.',
+    inputShape: {
+      dateFrom: isoDateInput.describe('Closing date on or after, YYYY-MM-DD.'),
+      dateTo: isoDateInput.describe('Closing date on or before, YYYY-MM-DD.'),
+      ownerAssociateId: recordId.optional().describe('Only this salesperson (associate id).'),
+    },
+    outputShape: forecastOutputShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Summed the sales by month and salesperson.',
+    upstream: [READ('/v1/Sale')],
+    functions: [],
+    handler: async (client, input) => salesForecast(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_stale_sales',
+    title: 'Stale Sales (SuperOffice)',
+    description:
+      'Open sales with no next activity planned (no follow-up ahead), largest amounts first, optionally for one salesperson or with a closing date before a date. Use it to find sales nobody is working on.',
+    inputShape: {
+      ownerAssociateId: recordId.optional().describe('Only this salesperson (associate id).'),
+      closingBefore: isoDateInput.optional().describe('Only sales with a closing date before this date, YYYY-MM-DD.'),
+      today: isoDateInput.optional().describe("Today's date, YYYY-MM-DD. Default: today in UTC."),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Found sales with no next activity.',
+    upstream: [READ('/v1/Sale')],
+    functions: [],
+    handler: async (client, input) => staleSales(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_customer_history',
+    title: 'Customer History (SuperOffice)',
+    description:
+      "What has happened with one company over time, newest first: its follow-ups (done and planned), sales and requests as one timeline, optionally from a date. A part that cannot be read is reported in failedParts.",
+    inputShape: {
+      companyId: recordId.describe('Company (contact) id.'),
+      dateFrom: isoDateInput.optional().describe('Only events on or after, YYYY-MM-DD.'),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched the customer history.',
+    upstream: [
+      READ('/v1/Contact/{companyId}'),
+      READ('/v1/Contact/{companyId}/Appointments'),
+      READ('/v1/Contact/{companyId}/Sales'),
+      READ('/v1/Contact/{companyId}/Tickets'),
+    ],
+    functions: [],
+    handler: async (client, input) => customerHistory(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_ticket_queue',
+    title: 'Request Queue (SuperOffice)',
+    description:
+      'The queue of requests, oldest first with their age in days: by who handles them, priority, status (default active) and age, and optionally only those whose title or messages contain a text.',
+    inputShape: {
+      ownerAssociateId: recordId.optional().describe('Only requests this user handles (associate id).'),
+      priorityId: recordId.optional().describe('Only this priority (list TicketPriority).'),
+      status: z.enum(TICKET_STATUSES).optional().describe('active (default), closed or postponed.'),
+      olderThanDays: z.number().int().min(0).max(3650).optional().describe('Only requests created more than this many days ago.'),
+      text: z.string().trim().min(1).max(200).optional().describe('Only requests whose title or messages contain this text.'),
+      today: isoDateInput.optional().describe("Today's date, YYYY-MM-DD. Default: today in UTC."),
+      top: z.number().int().min(1).max(200).optional().describe('Requests to return, 1-200 (default 50).'),
+    },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed the request queue.',
+    upstream: [READ('/v1/Ticket'), READ('/v1/TicketMessage')],
+    functions: [],
+    handler: async (client, input) => ticketQueue(client, input),
+  }),
+
   // ---- Changes ----
   defineTool({
     name: 'superoffice_create_company',
@@ -782,11 +877,14 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'superoffice_update_ticket',
     title: 'Update Request (SuperOffice)',
-    description: `Change a request: close or reopen it, change its title, category, priority or who handles it. Postponing needs a date and is done in SuperOffice. ${changeNote}`,
+    description: `Change a request: close, reopen or postpone it until a time, change its title, category, priority or who handles it. ${changeNote}`,
     inputShape: {
       ticketId: recordId.describe('Request (ticket) id.'),
       title: z.string().trim().min(1).max(200).optional(),
-      status: z.enum(['active', 'closed']).optional().describe('active (reopen) or closed.'),
+      status: z.enum(['active', 'closed', 'postponed']).optional().describe('active (reopen), closed, or postponed (with postponeUntil).'),
+      postponeUntil: localDateTimeInput
+        .optional()
+        .describe('With status postponed: when the request becomes active again, local time YYYY-MM-DDTHH:MM.'),
       categoryId: recordId.optional(),
       priorityId: recordId.optional(),
       ownerAssociateId: recordId.optional().describe('Who handles it (associate id).'),

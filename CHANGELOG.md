@@ -11,6 +11,12 @@
 - `list_users` asks for the users list's own columns (`associateDbId`, name, user name, email, role, active).
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
+- The tenant's own fields: `describe_fields` gives the user-defined and extra fields of companies, persons, sales,
+  projects, follow-ups and requests (key, label, type, list, mandatory). The create and change tools take
+  `customFields` by key, and `get_company`/`get_person` return them. The keys are logged in the audit log, never
+  their values.
+- The tenant's own tables: `describe_table` and `get_table_row` read the columns and one row of a custom object
+  (`y_...`).
 - Changes are sent as a JSON Patch (RFC 6902) of only the fields given, with PATCH, instead of reading the record and
   putting it back whole. A colleague's change to another field at the same time is kept, and a change costs one
   request: `update_sales` sends one PATCH per row and no read. Only a change of a phone, e-mail or web address reads

@@ -68,6 +68,15 @@ import {
   type FollowUpRow,
 } from '../superoffice/changes.js';
 import { isoDateInput, localDateTimeInput, pageShape, recordId } from '../superoffice/values.js';
+import {
+  customFieldsInput,
+  customObjectName,
+  describeCustomObject,
+  describeFields,
+  describeFieldsOutputShape,
+  FIELD_ENTITY_NAMES,
+  getCustomObjectRow,
+} from '../superoffice/fields.js';
 import type { FunctionId } from '../functions.js';
 import { batchChangedNothing, batchItems, batchOutputShape, batchSummary, type BatchOutcome } from '../batch.js';
 import { checkInputPolicy, checkToolPolicy, isToolDisabled, redactInScope, runInCallScope, validatePolicyConfig } from '../superoffice/policy.js';
@@ -447,6 +456,52 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     handler: async (client, input) => listValues(client, input),
   }),
 
+  defineTool({
+    name: 'superoffice_describe_fields',
+    title: 'Describe Own Fields (SuperOffice)',
+    description:
+      "The tenant's own fields on companies, persons, sales, projects, follow-ups or requests (user-defined and extra fields): the key to read and set each by in customFields, its label, type, list and whether it must be filled. Use it before setting customFields.",
+    inputShape: { entity: z.enum(FIELD_ENTITY_NAMES).describe('company, person, sale, project, followup or ticket (request).') },
+    outputShape: describeFieldsOutputShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Described own fields.',
+    upstream: [
+      READ('/v1/Contact/CustomField'),
+      READ('/v1/Person/CustomField'),
+      READ('/v1/Sale/CustomField'),
+      READ('/v1/Project/CustomField'),
+      READ('/v1/Appointment/CustomField'),
+      READ('/v1/Ticket/CustomField'),
+    ],
+    functions: [],
+    handler: async (client, input) => describeFields(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_describe_table',
+    title: 'Describe Own Table (SuperOffice)',
+    description: "The columns of one of the tenant's own tables (an extra table or custom object, \"y_...\"): names, labels and types.",
+    inputShape: { table: customObjectName },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Described own table.',
+    upstream: [READ('/v1/CustomObjectDefinition/{table}')],
+    functions: [],
+    handler: async (client, input) => describeCustomObject(client, input),
+  }),
+  defineTool({
+    name: 'superoffice_get_table_row',
+    title: 'Get Own Table Row (SuperOffice)',
+    description: "One row of one of the tenant's own tables (an extra table or custom object, \"y_...\") by its id, with its values.",
+    inputShape: { table: customObjectName, rowId: recordId.describe('The row id.') },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched own table row.',
+    upstream: [READ('/v1/CustomObject/{table}/{rowId}')],
+    functions: [],
+    handler: async (client, input) => getCustomObjectRow(client, input),
+  }),
+
   // ---- Changes ----
   defineTool({
     name: 'superoffice_create_company',
@@ -587,6 +642,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
       completed: z.boolean().optional().describe('true: mark done. false: mark not done.'),
       ownerAssociateId: recordId.optional().describe('Move it to this user (associate id).'),
       location: z.string().trim().max(200).optional(),
+      customFields: customFieldsInput,
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
@@ -713,6 +769,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
       categoryId: recordId.optional().describe('Category (list TicketCategory).'),
       priorityId: recordId.optional().describe('Priority (list TicketPriority).'),
       ownerAssociateId: recordId.optional().describe('Who handles it (associate id).'),
+      customFields: customFieldsInput,
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
@@ -733,6 +790,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
       categoryId: recordId.optional(),
       priorityId: recordId.optional(),
       ownerAssociateId: recordId.optional().describe('Who handles it (associate id).'),
+      customFields: customFieldsInput,
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,

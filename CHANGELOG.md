@@ -12,7 +12,9 @@
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
 - Meetings with others: `create_followup` takes `participants` (colleagues or contact persons), and
-  `add_followup_participants` adds them to a meeting that is not done. `find_followups` filters on person and project.
+  `add_followup_participants` adds them to a meeting that is not done. No invitation e-mail goes out unless
+  `sendInvitations` is `true` (each participant is sent with `SendEmail: false` by default); the audit log records the
+  choice. `find_followups` filters on person and project.
 - Projects with members: `project_members` and `add_project_member`.
 - Addresses: companies take `postalAddress` and `streetAddress`, persons `postalAddress`; a change replaces only the
   parts given.

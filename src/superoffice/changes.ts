@@ -334,7 +334,8 @@ export const followUpRow = z.strictObject({
     .min(1)
     .max(50)
     .optional()
-    .describe('Others taking part: colleagues or contact persons. SuperOffice records them as participants; whether an invitation e-mail goes out follows its own settings.'),
+    .describe('Others taking part: colleagues or contact persons. Recorded as participants; no invitation e-mail unless sendInvitations is true.'),
+  sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
   customFields: customFieldsInput,
 });
 
@@ -353,9 +354,16 @@ function seconds(value: string): string {
 
 type ParticipantInput = { associateId?: z.infer<typeof recordId>; personId?: z.infer<typeof recordId> };
 
-function participantList(list: ParticipantInput[]): Array<Record<string, number>> {
-  return list.map((entry): Record<string, number> =>
-    entry.associateId !== undefined ? { AssociateId: idNumber(entry.associateId) } : { PersonId: idNumber(entry.personId!) },
+/**
+ * Participants as SuperOffice takes them. SendEmail is always set, false unless invitations were asked for in so many
+ * words, so no e-mail leaves the company by a default of SuperOffice's.
+ */
+function participantList(list: ParticipantInput[], sendInvitations: boolean | undefined): Array<Record<string, number | boolean>> {
+  const SendEmail = sendInvitations === true;
+  return list.map((entry): Record<string, number | boolean> =>
+    entry.associateId !== undefined
+      ? { AssociateId: idNumber(entry.associateId), SendEmail }
+      : { PersonId: idNumber(entry.personId!), SendEmail },
   );
 }
 
@@ -365,7 +373,7 @@ function participantList(list: ParticipantInput[]): Array<Record<string, number>
  */
 export async function addFollowUpParticipants(
   client: UpstreamClient,
-  input: { appointmentId: z.infer<typeof recordId>; participants: ParticipantInput[] },
+  input: { appointmentId: z.infer<typeof recordId>; participants: ParticipantInput[]; sendInvitations?: boolean },
 ): Promise<unknown> {
   const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
   const current = record(nestedFailuresAsStatus(await client.get(path)));
@@ -373,13 +381,14 @@ export async function addFollowUpParticipants(
     throw new Error('Refused: the follow-up is done and is part of the history. Nothing was sent.');
   }
   const existing = Array.isArray(current.Participants) ? current.Participants.map(record) : [];
-  const has = (entry: Record<string, number>) =>
+  const has = (entry: Record<string, number | boolean>) =>
     existing.some(old => (entry.AssociateId !== undefined ? old.AssociateId === entry.AssociateId : old.PersonId === entry.PersonId));
-  const added = participantList(input.participants).filter(entry => !has(entry));
+  const added = participantList(input.participants, input.sendInvitations).filter(entry => !has(entry));
   if (added.length === 0) return { appointmentId: idText(input.appointmentId), added: 0, note: 'Everyone named already takes part. Nothing was sent.' };
-  return nestedFailuresAsStatus(
+  const answer = nestedFailuresAsStatus(
     await client.patch(path, added.map(entry => ({ op: 'add', path: '/Participants/-', value: entry }))),
   );
+  return { appointmentId: idText(input.appointmentId), added: added.length, invitationsSent: input.sendInvitations === true, followUp: answer };
 }
 
 export function followUpBody(input: FollowUpRow): Record<string, unknown> {
@@ -400,7 +409,7 @@ export function followUpBody(input: FollowUpRow): Record<string, unknown> {
     ...(input.ownerAssociateId !== undefined ? { Associate: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
     ...(input.location !== undefined ? { Location: input.location } : {}),
     ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
-    ...(input.participants !== undefined ? { Participants: participantList(input.participants) } : {}),
+    ...(input.participants !== undefined ? { Participants: participantList(input.participants, input.sendInvitations) } : {}),
   };
 }
 

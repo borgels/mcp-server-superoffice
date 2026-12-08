@@ -33,7 +33,12 @@ describe('participants', () => {
       participants: [{ associateId: 7 }, { personId: 12 }],
     });
     expect(result.isError).toBeUndefined();
-    expect(calls(fetchImpl)[0]!.body).toMatchObject({ Participants: [{ AssociateId: 7 }, { PersonId: 12 }] });
+    expect(calls(fetchImpl)[0]!.body).toMatchObject({
+      Participants: [
+        { AssociateId: 7, SendEmail: false },
+        { PersonId: 12, SendEmail: false },
+      ],
+    });
   });
 
   it('are added to a meeting once each, after the ones already there', async () => {
@@ -44,7 +49,27 @@ describe('participants', () => {
     const result = await gw.callTool('add_followup_participants', { appointmentId: 21, participants: [{ associateId: 7 }, { personId: 12 }] });
     expect(result.isError).toBeUndefined();
     const patch = calls(fetchImpl).find(call => call.method === 'PATCH')!;
-    expect(patch.body).toEqual([{ op: 'add', path: '/Participants/-', value: { PersonId: 12 } }]);
+    expect(patch.body).toEqual([{ op: 'add', path: '/Participants/-', value: { PersonId: 12, SendEmail: false } }]);
+    expect(result.structuredContent ?? {}).toMatchObject({ added: 1, invitationsSent: false });
+  });
+
+  it('send invitations only when asked for in so many words', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/v1/Appointment/21`]: { body: { AppointmentId: 21, Completed: 'NotStarted', Participants: [] } },
+      [`PATCH ${BASE}/v1/Appointment/21`]: { body: { AppointmentId: 21 } },
+      [`POST ${BASE}/v1/Appointment`]: { body: { AppointmentId: 22 } },
+    });
+    await gw.callTool('add_followup_participants', { appointmentId: 21, participants: [{ personId: 12 }], sendInvitations: true });
+    await gw.callTool('create_followup', {
+      kind: 'meeting',
+      title: 'Opstart',
+      start: '2026-12-11T09:00',
+      participants: [{ personId: 12 }],
+      sendInvitations: true,
+    });
+    const writes = calls(fetchImpl).filter(call => call.method !== 'GET');
+    expect(writes[0]!.body).toEqual([{ op: 'add', path: '/Participants/-', value: { PersonId: 12, SendEmail: true } }]);
+    expect(writes[1]!.body).toMatchObject({ Participants: [{ PersonId: 12, SendEmail: true }] });
   });
 
   it('are not added to a follow-up that is done, and one participant needs exactly one id', async () => {

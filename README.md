@@ -53,7 +53,7 @@ Changes (23, off unless writes are enabled):
 | `superoffice_move_person` | Move a person to another company. |
 | `superoffice_create_followup`, `superoffice_update_followup` | Create or change a meeting or task, linked to a company, person, sale or project. |
 | `superoffice_create_followups` *(batch)* | Create up to 200 meetings or tasks. |
-| `superoffice_add_followup_participants` | Add colleagues or contact persons to a meeting that is not done (`create_followup` also takes `participants`). |
+| `superoffice_add_followup_participants` | Add colleagues or contact persons to a meeting that is not done (`create_followup` also takes `participants`). No invitation e-mail unless `sendInvitations: true`; a contact person is outside the company. |
 | `superoffice_delete_followup` | Delete a planned meeting or task that is not done, does not repeat and has no other participants or bookings (checked right before the delete). |
 | `superoffice_create_sale`, `superoffice_update_sale` | Create or change a sale: amount, closing date, stage, probability, owner. |
 | `superoffice_update_sales` *(batch)* | Change up to 200 sales, one PATCH per row. |

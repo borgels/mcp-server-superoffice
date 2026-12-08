@@ -833,7 +833,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'superoffice_add_followup_participants',
     title: 'Add Follow-up Participants (SuperOffice)',
-    description: `Add colleagues or contact persons to a meeting that is not done. Those already taking part are not added twice. SuperOffice records them as participants; whether an invitation e-mail goes out follows its own settings. ${changeNote}`,
+    description: `Add colleagues or contact persons to a meeting that is not done, without sending invitations unless sendInvitations is true. With sendInvitations true, SuperOffice e-mails each one named here, and a contact person is outside the company: only when the user has asked for invitations. Those already taking part are not added twice. ${changeNote}`,
     inputShape: {
       appointmentId: recordId.describe('Follow-up (appointment) id.'),
       participants: z
@@ -847,6 +847,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
         )
         .min(1)
         .max(50),
+      sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,

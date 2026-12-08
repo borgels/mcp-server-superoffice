@@ -1,8 +1,8 @@
 {
   "name": "mcp-server-superoffice",
-  "version": "0.8.1",
+  "version": "0.1.0",
   "mcpName": "io.github.borgels/mcp-server-superoffice",
-  "description": "Unofficial MCP server for the Superoffice API.",
+  "description": "Unofficial MCP server for SuperOffice CRM Online: companies, persons, sales, follow-ups, projects and requests.",
   "type": "module",
   "main": "./dist/transports/stdio.js",
   "exports": {
@@ -38,9 +38,11 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
-    "superoffice"
+    "superoffice",
+    "crm",
+    "sales"
   ],
-  "author": "",
+  "author": "Borgels",
   "license": "FSL-1.1-ALv2",
   "engines": {
     "node": ">=22"

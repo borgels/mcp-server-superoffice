@@ -50,8 +50,8 @@ const mcpHeaders = {
 
 function fakeMcpServer() {
   const client = new SuperofficeClient({
-    apiKey: 'test',
-    baseUrl: 'https://api.vendor.test',
+    accessToken: 'test',
+    baseUrl: 'https://sod.superoffice.com/Cust12345/api',
     fetchImpl: async () => {
       throw new Error('network access is not allowed in tests');
     },
@@ -318,7 +318,7 @@ describe('HTTP transport entry point', () => {
     [{ SUPEROFFICE_TIMEOUT_MS: 'abc' }, /SUPEROFFICE_TIMEOUT_MS/],
     [{ SUPEROFFICE_ENABLE_WRITES: 'maybe' }, /SUPEROFFICE_ENABLE_WRITES/],
     [{ SUPEROFFICE_DISABLED_TOOLS: 'no_such_tool' }, /SUPEROFFICE_DISABLED_TOOLS/],
-    [{ SUPEROFFICE_BASE_URL: 'http://api.vendor.test' }, /https:\/\//],
+    [{ SUPEROFFICE_BASE_URL: 'http://sod.superoffice.com/Cust12345/api' }, /https:\/\//],
   ])('refuses to start with %o', async (env, message) => {
     const result = await runEntry(env);
     expect(result.code).toBe(1);

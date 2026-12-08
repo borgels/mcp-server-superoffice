@@ -1,35 +1,35 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.borgels/mcp-server-superoffice",
-  "title": "Superoffice",
-  "description": "Unofficial MCP server for the Superoffice API.",
+  "title": "SuperOffice",
+  "description": "Unofficial MCP server for SuperOffice CRM Online: customers, sales, follow-ups and requests.",
   "repository": {
     "url": "https://github.com/borgels/mcp-server-superoffice",
     "source": "github"
   },
-  "version": "0.8.1",
+  "version": "0.1.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "mcp-server-superoffice",
-      "version": "0.8.1",
+      "version": "0.1.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
-          "name": "SUPEROFFICE_API_KEY",
-          "description": "API key for the Superoffice API.",
+          "name": "SUPEROFFICE_ACCESS_TOKEN",
+          "description": "OAuth access token of a SuperOffice user (Bearer).",
           "isRequired": true,
           "isSecret": true
         },
         {
           "name": "SUPEROFFICE_BASE_URL",
-          "description": "Base URL of the Superoffice API.",
+          "description": "The tenant web API address, as the webapi_url claim gives it.",
           "isRequired": true,
-          "placeholder": "https://api.vendor.test/v1"
+          "placeholder": "https://online.superoffice.com/Cust12345/api"
         },
         {
           "name": "SUPEROFFICE_ENABLE_WRITES",

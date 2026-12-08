@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSuperofficeGateway } from '../src/gateway.js';
 import { BASE } from './helpers.js';
 
-const KEY = `tenant"a\\kEy-${'Q7'.repeat(10)}-ZZtop-0123456789`;
+const KEY = `qwzvyk"a\\kEy-${'Q7'.repeat(10)}-ZZtop-0123456789`;
 const DEEP = 20_000;
 
 const json = (body: unknown, status = 200) =>
@@ -26,19 +26,19 @@ function stub(key: string): typeof fetch {
   return async input => {
     const path = (String(input).split('?')[0] ?? '').slice(BASE.length);
     switch (path) {
-      case '/items/numbers':
+      case '/v1/Sale/901':
         return json({ echo: Number(key), nested: { n: [Number(key.slice(1, 7)), Number(`${key}9`)] }, ok: true, count: 3 });
-      case '/items/body-fails':
+      case '/v1/Sale/902':
         // The vendor's text and a piece of the key shorter than six characters.
         return failingBody(`Vendor diagnostic ${key.slice(0, 5)}`);
-      case '/items/nested':
+      case '/v1/Sale/903':
         return json({
           metadata: { status: 401, error: `Vendor diagnostic ${key}` },
           failures: [{ status: 403, error: 'Vendor detail' }, { error: 'Vendor text' }],
         });
-      case '/items/nested/history':
+      case '/v1/Sale/903/History':
         return json({ entries: [], failures: [{ status: 500, error: 'Vendor history detail' }] });
-      case '/items/deep':
+      case '/v1/Sale/904':
         return new Response(`${'['.repeat(DEEP)}1${']'.repeat(DEEP)}`, { status: 200, headers: { 'content-type': 'application/json' } });
       default:
         return json({ message: 'no stub' }, 404);
@@ -50,8 +50,8 @@ describe('the threat model, through callTool', () => {
   it('redacts a numeric key in numbers (a piece of it only in records), and the result stays valid JSON', async () => {
     const key = '1234567890123456';
     const records: unknown[] = [];
-    const gw = createSuperofficeGateway({ apiKey: key, baseUrl: BASE, fetchImpl: stub(key), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
-    const result = await gw.callTool('get_item', { itemId: 'numbers' });
+    const gw = createSuperofficeGateway({ accessToken: key, baseUrl: BASE, fetchImpl: stub(key), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
+    const result = await gw.callTool('get_sale', { saleId: '901' });
     expect(result.isError).toBeUndefined();
     // The number that is only a piece of the key is passed on as it came.
     expect(result.structuredContent).toEqual({ echo: '‹redacted›', nested: { n: [234567, '‹redacted›'] }, ok: true, count: 3 });
@@ -63,10 +63,10 @@ describe('the threat model, through callTool', () => {
 
   it('turns an error while reading a successful body into a fixed text, for the host and the audit', async () => {
     const records: unknown[] = [];
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
-    const result = await gw.callTool('get_item', { itemId: 'body-fails' });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
+    const result = await gw.callTool('get_sale', { saleId: '902' });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toBe('The Superoffice API response could not be read.');
+    expect(result.content[0]?.text).toBe('The SuperOffice API response could not be read.');
     for (const value of [result, records]) {
       expect(JSON.stringify(value)).not.toContain('Vendor');
       expect(JSON.stringify(value)).not.toContain(JSON.stringify(KEY.slice(0, 5)).slice(1, -1));
@@ -74,21 +74,21 @@ describe('the threat model, through callTool', () => {
   });
 
   it('reduces failures reported inside a successful body to status-only text', async () => {
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1 });
-    const result = await gw.callTool('get_item', { itemId: 'nested', includeHistory: true });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1 });
+    const result = await gw.callTool('get_sale', { saleId: '903', includeHistory: true });
     expect(result.structuredContent).toEqual({
-      item: {
-        metadata: { status: 401, error: 'Superoffice API request failed with HTTP 401' },
-        failures: [{ status: 403, message: 'Superoffice API request failed with HTTP 403' }, { message: 'Superoffice API request failed.' }],
+      sale: {
+        metadata: { status: 401, error: 'SuperOffice API request failed with HTTP 401' },
+        failures: [{ status: 403, message: 'SuperOffice API request failed with HTTP 403' }, { message: 'SuperOffice API request failed.' }],
       },
-      history: { entries: [], failures: [{ status: 500, message: 'Superoffice API request failed with HTTP 500' }] },
+      history: { entries: [], failures: [{ status: 500, message: 'SuperOffice API request failed with HTTP 500' }] },
     });
     expect(JSON.stringify(result)).not.toContain('Vendor');
   });
 
   it('answers a very deep result without exhausting the stack', async () => {
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1, maxResponseBytes: 1_000_000 });
-    const result = await gw.callTool('get_item', { itemId: 'deep' });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: stub(KEY), maxAttempts: 1, maxResponseBytes: 1_000_000 });
+    const result = await gw.callTool('get_sale', { saleId: '904' });
     expect(result.isError).toBeUndefined();
     expect(JSON.stringify(result)).toContain('[nested too deep]');
   });
@@ -102,19 +102,19 @@ describe('round 5 of the threat model, through callTool', () => {
   }
 
   it('refuses a key that overlaps the redaction marker, and redacts one that looks like the old marker', async () => {
-    for (const apiKey of ['‹redacted›-0123456789', 'my-redacted-value', 'xx-dacted›-yy']) {
-      expect(() => createSuperofficeGateway({ apiKey, baseUrl: BASE }), apiKey).toThrow(/key was refused/);
+    for (const accessToken of ['‹redacted›-0123456789', 'my-redacted-value', 'xx-dacted›-yy']) {
+      expect(() => createSuperofficeGateway({ accessToken, baseUrl: BASE }), accessToken).toThrow(/key was refused/);
     }
     const LOOKALIKE = '[REDACTED]-0123456789';
     const records: unknown[] = [];
     const gw = createSuperofficeGateway({
-      apiKey: LOOKALIKE,
+      accessToken: LOOKALIKE,
       baseUrl: BASE,
       maxAttempts: 1,
       fetchImpl: async () => json({ echo: LOOKALIKE, [LOOKALIKE]: 1 }),
       policy: { audit: r => void records.push(r) },
     });
-    const result = await gw.callTool('get_item', { itemId: LOOKALIKE }, { caller: LOOKALIKE });
+    const result = await gw.callTool('get_sale', { saleId: LOOKALIKE }, { caller: LOOKALIKE });
     const text = JSON.stringify([result, records]);
     for (const piece of pieces(LOOKALIKE)) expect(text, piece).not.toContain(piece);
   });
@@ -125,17 +125,17 @@ describe('round 5 of the threat model, through callTool', () => {
       failures: [{ error: 'Vendor text', hint: 'Vendor hint' }],
     };
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       maxAttempts: 1,
       fetchImpl: async (_input, init) => json(body, init?.method === 'POST' ? 201 : 200),
       policy: { enableWrites: true },
     });
-    for (const result of [await gw.callTool('get_item', { itemId: 'x' }), await gw.callTool('create_item', { name: 'n' })]) {
+    for (const result of [await gw.callTool('get_sale', { saleId: '905' }), await gw.callTool('create_company', { name: 'n' })]) {
       expect(result.isError, JSON.stringify(result.content)).toBeUndefined();
       expect(result.structuredContent).toEqual({
-        metadata: { status: 401, error: 'Superoffice API request failed with HTTP 401' },
-        failures: [{ message: 'Superoffice API request failed.' }],
+        metadata: { status: 401, error: 'SuperOffice API request failed with HTTP 401' },
+        failures: [{ message: 'SuperOffice API request failed.' }],
       });
     }
   });
@@ -143,7 +143,7 @@ describe('round 5 of the threat model, through callTool', () => {
   it('gives our own text when the body of a failed response cannot be read', async () => {
     const records: unknown[] = [];
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       maxAttempts: 1,
       fetchImpl: async () =>
@@ -157,9 +157,9 @@ describe('round 5 of the threat model, through callTool', () => {
         ),
       policy: { audit: r => void records.push(r) },
     });
-    const result = await gw.callTool('get_item', { itemId: 'x' });
+    const result = await gw.callTool('get_sale', { saleId: '905' });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toMatch(/^Superoffice API request failed with HTTP 500/);
+    expect(result.content[0]?.text).toMatch(/^SuperOffice API request failed with HTTP 500/);
     expect(JSON.stringify([result, records])).not.toContain('Vendor');
   });
 
@@ -171,7 +171,7 @@ describe('round 5 of the threat model, through callTool', () => {
     });
     try {
       const gw = createSuperofficeGateway({
-        apiKey: KEY,
+        accessToken: KEY,
         baseUrl: BASE,
         maxAttempts: 1,
         fetchImpl: async () => json({ name: 'ok' }),
@@ -181,7 +181,7 @@ describe('round 5 of the threat model, through callTool', () => {
           },
         },
       });
-      const result = await gw.callTool('get_item', { itemId: 'x' });
+      const result = await gw.callTool('get_sale', { saleId: '905' });
       expect(result.isError).toBeUndefined();
     } finally {
       spy.mockRestore();
@@ -200,15 +200,15 @@ describe('round 6 of the threat model', () => {
   }
 
   it('refuses keys that collide with our own texts, without repeating them', () => {
-    for (const apiKey of ['[nested too deep]-0123456789', 'superoffice-mcp-0123456789', 'SUPEROFFICE_BASE_URL-0123456789']) {
+    for (const accessToken of ['[nested too deep]-0123456789', 'superoffice-mcp-0123456789', 'SUPEROFFICE_BASE_URL-0123456789']) {
       let message = '';
       try {
-        createSuperofficeGateway({ apiKey, baseUrl: BASE });
+        createSuperofficeGateway({ accessToken, baseUrl: BASE });
       } catch (error) {
         message = (error as Error).message;
       }
-      expect(message, apiKey).toMatch(/key was refused/);
-      for (const piece of pieces(apiKey)) expect(message, piece).not.toContain(piece);
+      expect(message, accessToken).toMatch(/key was refused/);
+      for (const piece of pieces(accessToken)) expect(message, piece).not.toContain(piece);
     }
   });
 
@@ -216,7 +216,7 @@ describe('round 6 of the threat model', () => {
     const HOSTLIKE = 'qz7hn4vb8lw2jx6pz9';
     let message = '';
     try {
-      createSuperofficeGateway({ apiKey: HOSTLIKE, baseUrl: `https://${HOSTLIKE}.vendor.invalid/x?y=${HOSTLIKE}`, policy: {} });
+      createSuperofficeGateway({ accessToken: HOSTLIKE, baseUrl: `https://${HOSTLIKE}.vendor.invalid/x?y=${HOSTLIKE}`, policy: {} });
     } catch (error) {
       message = (error as Error).message;
     }
@@ -226,7 +226,7 @@ describe('round 6 of the threat model', () => {
 
   it('reduces failures without an error field, by status or in a failure context', async () => {
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       maxAttempts: 1,
       fetchImpl: async () =>
@@ -237,25 +237,25 @@ describe('round 6 of the threat model', () => {
           rows: [{ status: 200, message: 'kept' }],
         }),
     });
-    const result = await gw.callTool('get_item', { itemId: 'x' });
+    const result = await gw.callTool('get_sale', { saleId: '905' });
     expect(result.structuredContent).toEqual({
-      failures: [{ status: 403, message: 'Superoffice API request failed with HTTP 403' }],
-      metadata: { status: 401, error: 'Superoffice API request failed with HTTP 401' },
-      errors: [{ message: 'Superoffice API request failed.' }],
+      failures: [{ status: 403, message: 'SuperOffice API request failed with HTTP 403' }],
+      metadata: { status: 401, error: 'SuperOffice API request failed with HTTP 401' },
+      errors: [{ message: 'SuperOffice API request failed.' }],
       rows: [{ status: 200, message: 'kept' }],
     });
   });
 
   it('names a network error code only from the fixed list', async () => {
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       maxAttempts: 1,
       fetchImpl: async () => {
         throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'VENDOR_DIAGNOSTIC' }) });
       },
     });
-    const result = await gw.callTool('get_item', { itemId: 'x' });
+    const result = await gw.callTool('get_sale', { saleId: '905' });
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).not.toContain('VENDOR_DIAGNOSTIC');
   });

@@ -10,7 +10,7 @@ import { FRAGMENT_LENGTH, MAX_REDACT_DEPTH, redactDeep, SecretRedactor } from '.
 import { createSuperofficeGateway, type GatewayToolResult } from '../src/gateway.js';
 import { BASE, gateway } from './helpers.js';
 
-const KEY = `tenant"a\\kEy-${'Q7'.repeat(10)}-ZZtop-0123456789`;
+const KEY = `qwzvyk"a\\kEy-${'Q7'.repeat(10)}-ZZtop-0123456789`;
 const FRAGMENT = KEY.slice(0, 12);
 const originalEnv = { ...process.env };
 
@@ -63,27 +63,27 @@ const upstream: typeof fetch = async (input, init) => {
   const path = url.slice(BASE.length);
   if (init?.method === 'POST') return json({ id: 'new', echo: KEY, [KEY]: FRAGMENT }, 201);
   switch (path) {
-    case '/items/echo':
+    case '/v1/Sale/904':
       return json({ name: KEY, fragment: FRAGMENT, [KEY]: 1, [`k ${FRAGMENT}`]: { deeper: [FRAGMENT, KEY] } });
-    case '/items/error':
+    case '/v1/Sale/905':
       return json({ message: `Rejected ${KEY}`, code: FRAGMENT, details: { [KEY]: FRAGMENT } }, 400);
-    case '/items/unauthorised':
+    case '/v1/Sale/906':
       return json({ code: FRAGMENT, error: FRAGMENT }, 401);
-    case '/items/big-error':
+    case '/v1/Sale/907':
       return new Response(`${' '.repeat(70_000)}${KEY}`, { status: 500, headers: { 'content-type': 'text/plain' } });
-    case '/items/big':
+    case '/v1/Sale/908':
       return new Response(`"${' '.repeat(2_000)}${KEY}"`, { status: 200, headers: { 'content-type': 'application/json' } });
-    case '/items/redirect':
+    case '/v1/Sale/909':
       return new Response(null, { status: 302, headers: { location: `https://elsewhere.test/${FRAGMENT}?k=${KEY}` } });
-    case '/items/network':
+    case '/v1/Sale/910':
       throw new TypeError(`fetch failed for ${KEY}`, { cause: Object.assign(new Error(`connect ${FRAGMENT}`), { code: FRAGMENT }) });
-    case '/items/combined':
+    case '/v1/Sale/901':
       return json({ name: 'ok' });
-    case '/items/combined/history':
+    case '/v1/Sale/901/History':
       return json({ message: `history rejected ${FRAGMENT}`, code: FRAGMENT }, 401);
-    case '/items/combined-redirect':
+    case '/v1/Sale/902':
       return json({ name: 'ok' });
-    case '/items/combined-redirect/history':
+    case '/v1/Sale/902/History':
       return new Response(null, { status: 307, headers: { location: `/${FRAGMENT}` } });
     default:
       return json({ message: `no stub ${KEY}` }, 404);
@@ -94,7 +94,7 @@ describe('the key never leaves an instance', () => {
   it('holds for every channel: results, errors, nested failures and audit records', async () => {
     const records: unknown[] = [];
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       fetchImpl: upstream,
       maxAttempts: 1,
@@ -102,17 +102,17 @@ describe('the key never leaves an instance', () => {
       policy: { enableWrites: true, audit: record => void records.push(record) },
     });
     const results: GatewayToolResult[] = [];
-    for (const itemId of ['echo', 'error', 'unauthorised', 'big-error', 'big', 'redirect', 'network', 'missing']) {
-      results.push(await gw.callTool('get_item', { itemId }, { caller: `caller ${KEY}`, requestId: FRAGMENT }));
+    for (const saleId of ['904', '905', '906', '907', '908', '909', '910', '911']) {
+      results.push(await gw.callTool('get_sale', { saleId }, { caller: `caller ${KEY}`, requestId: FRAGMENT }));
     }
-    const combined = await gw.callTool('get_item', { itemId: 'combined', includeHistory: true });
-    const redirected = await gw.callTool('get_item', { itemId: 'combined-redirect', includeHistory: true });
-    results.push(combined, redirected, await gw.callTool('create_item', { name: KEY }));
-    results.push(await gw.callTool(`get_item ${KEY}`, {}), await gw.callTool('get_item', { itemId: 'x', [KEY]: FRAGMENT }));
+    const combined = await gw.callTool('get_sale', { saleId: '901', includeHistory: true });
+    const redirected = await gw.callTool('get_sale', { saleId: '902', includeHistory: true });
+    results.push(combined, redirected, await gw.callTool('create_company', { name: KEY }));
+    results.push(await gw.callTool(`get_sale ${KEY}`, {}), await gw.callTool('get_sale', { saleId: '903', [KEY]: FRAGMENT }));
 
     expect(results[0]?.isError).toBeUndefined();
-    expect(combined.structuredContent).toMatchObject({ history: { error: 'Superoffice API request failed with HTTP 401' } });
-    expect(redirected.structuredContent).toMatchObject({ history: { error: 'Superoffice API request failed.' } });
+    expect(combined.structuredContent).toMatchObject({ history: { error: 'SuperOffice API request failed with HTTP 401' } });
+    expect(redirected.structuredContent).toMatchObject({ history: { error: 'SuperOffice API request failed.' } });
     expect(records.length).toBeGreaterThan(10);
     // The whole key is gone from every result. The piece the upstream echoed in its data is passed on as it came.
     expect(holdsKey(results)).toBe(false);
@@ -133,8 +133,8 @@ describe('the key never leaves an instance', () => {
       process.env[name] = KEY;
       try {
         // Without a host policy the environment applies: the bad value fails at creation or at the call.
-        const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: upstream });
-        answers.push(await gw.callTool('create_item', { name: 'x' }));
+        const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: upstream });
+        answers.push(await gw.callTool('create_company', { name: 'x' }));
       } catch (error) {
         answers.push((error as Error).message);
       }
@@ -159,8 +159,8 @@ describe('redactDeep', () => {
 
 describe('the data in the text block', () => {
   it('carries the redacted structured content as compact JSON after the summary', async () => {
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: upstream, maxAttempts: 1 });
-    const result = await gw.callTool('get_item', { itemId: 'echo' });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: upstream, maxAttempts: 1 });
+    const result = await gw.callTool('get_sale', { saleId: '904' });
     expect(result.isError).toBeUndefined();
     expect(result.content).toHaveLength(1);
     const [summary, data, ...rest] = result.content[0]!.text.split('\n\n');
@@ -174,16 +174,16 @@ describe('the data in the text block', () => {
   });
 
   it('gives a client that reads only the text the data', async () => {
-    const { gw } = gateway({ [`GET ${BASE}/items/7`]: { body: { id: '7', name: 'Testvare Blå' } } });
-    const result = await gw.callTool('get_item', { itemId: '7' });
+    const { gw } = gateway({ [`GET ${BASE}/v1/Sale/7`]: { body: { id: '7', name: 'Testvare Blå' } } });
+    const result = await gw.callTool('get_sale', { saleId: '7' });
     expect(result.isError, result.content[0]?.text).toBeUndefined();
     expect(result.content[0]!.text).toContain('"name":"Testvare Blå"');
     expect(result.content[0]!.text.endsWith(JSON.stringify(result.structuredContent))).toBe(true);
   });
 
   it('leaves error results with their text only', async () => {
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: upstream, maxAttempts: 1 });
-    const result = await gw.callTool('get_item', { itemId: 'error' });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: upstream, maxAttempts: 1 });
+    const result = await gw.callTool('get_sale', { saleId: '905' });
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
     expect(result.content[0]!.text).not.toContain('\n\n{');

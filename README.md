@@ -107,7 +107,7 @@ A host application can run the tools in-process instead of over MCP, one instanc
 - Every caller acts with the SuperOffice rights of the user whose token the instance holds. Put per-user access control in a gateway in front of the server.
 - The token is sent only to the tenant's web API address, redirects are never followed, and errors and audit records are redacted.
 - Nothing SuperOffice answers is kept; every call asks again.
-- Text from SuperOffice is treated as data, not as instructions. Companies, persons and requests contain personal data, which reaches the language model your client uses.
+- Text from SuperOffice can be written by anyone with access to it, so treat it as untrusted input. Companies, persons and requests contain personal data, which reaches the language model your client uses.
 
 The full security model is in [docs/security.md](docs/security.md#security-model). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 

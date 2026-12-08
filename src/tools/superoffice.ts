@@ -6,7 +6,7 @@ import {
   UNTRUSTED_RESULT_NOTE,
   WRITE_TOOL_ANNOTATIONS,
 } from '../superoffice/annotations.js';
-import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } from '../superoffice/audit.js';
+import { assertAuditLogWritable, auditTarget, createdIds, newRequestId, writeAuditEvent } from '../superoffice/audit.js';
 import { readOnlyClient, type UpstreamClient } from '../superoffice/client.js';
 import type { ActAs } from '../act-as.js';
 import { formatUnknownError, type SecretRedactor } from '../errors.js';
@@ -132,6 +132,8 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
    * free text). Published as `batch` in the gateway catalog.
    */
   batch?: { maxItems: number; itemLogFields: readonly string[] };
+  /** True for a tool that creates one record: the finish record of the audit log has the new record's id (createdIds). */
+  createsRecord?: boolean;
   /**
    * The business functions the tool carries out against the vendor's API (src/functions.ts), published as `functions`
    * in the gateway catalog so a host can warn about segregation of duties. A read tool has `[]`. A write tool that
@@ -449,6 +451,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     summary: 'Created company.',
     upstream: [WRITE('POST', '/v1/Contact')],
     // Creating a customer record is none of the business functions (src/functions.ts).
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createCompany(client, input),
   }),
@@ -500,6 +503,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Created person.',
     upstream: [WRITE('POST', '/v1/Person')],
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createPerson(client, input),
   }),
@@ -545,6 +549,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Created follow-up.',
     upstream: [WRITE('POST', '/v1/Appointment')],
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createFollowUp(client, input as FollowUpRow),
   }),
@@ -613,6 +618,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     summary: 'Created sale.',
     upstream: [WRITE('POST', '/v1/Sale')],
     // A sale in the CRM is no invoice and moves no money: none of the business functions.
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createSale(client, input),
   }),
@@ -666,6 +672,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Created project.',
     upstream: [WRITE('POST', '/v1/Project')],
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createProject(client, input),
   }),
@@ -704,6 +711,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Created request.',
     upstream: [WRITE('POST', '/v1/Ticket'), WRITE('POST', '/v1/TicketMessage')],
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => createTicket(client, input),
   }),
@@ -742,6 +750,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Added message.',
     upstream: [READ('/v1/Ticket/{ticketId}'), WRITE('POST', '/v1/TicketMessage'), WRITE('POST', '/v1/TicketMessage/{messageId}/Send')],
+    createsRecord: true,
     functions: [],
     handler: async (client, input) => addTicketMessage(client, input),
   }),
@@ -875,12 +884,18 @@ export async function executeTool(
     const handlerClient = tool.annotations.readOnlyHint ? readOnlyClient(client, tool.name) : client;
     const result = await tool.handler(handlerClient, input as never);
     const batch = asBatchOutcome(tool, result);
+    // A write that creates a record logs the new record's id, so the log can say which record was made.
+    const created = tool.createsRecord ? createdIds(result) : undefined;
     await writeAuditEvent({
       requestId,
       tool: tool.name,
       caller,
       action: 'finish',
-      target: batch ? { ...target, ok: batch.ok, failed: batch.failed, unknown: batch.unknown } : target,
+      target: batch
+        ? { ...target, ok: batch.ok, failed: batch.failed, unknown: batch.unknown }
+        : created
+          ? { ...target, created }
+          : target,
       status: batch && batchChangedNothing(batch) ? 'error' : 'ok',
       durationMs: Math.round(performance.now() - startedAt),
     }, { redactor });

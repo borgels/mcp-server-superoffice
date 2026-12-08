@@ -236,16 +236,57 @@ export class SuperofficeHttpError extends Error {
   readonly retryAfter?: string;
   /** The vendor's own id for the request, when a response header gives one as a UUID or hex id. */
   readonly requestId?: string;
+  /**
+   * On a refused request (400 or 422): the names of the fields SuperOffice said were wrong, only names in the form of
+   * an identifier (see invalidFieldNames), never the vendor's message about them.
+   */
+  readonly fields?: readonly string[];
 
-  constructor(input: { status: number; url: string; retryAfter?: string; requestId?: string }) {
-    super(httpErrorMessage(input.status, input.retryAfter));
+  constructor(input: { status: number; url: string; retryAfter?: string; requestId?: string; fields?: readonly string[] }) {
+    const fields = input.fields && input.fields.length > 0 ? [...input.fields] : undefined;
+    super(httpErrorMessage(input.status, input.retryAfter, fields));
     this.name = 'SuperofficeHttpError';
     this.status = input.status;
     this.url = describeUrl(input.url);
     const retryMs = parseRetryAfterMs(input.retryAfter);
     this.retryAfter = retryMs === undefined ? undefined : String(Math.ceil(retryMs / 1000));
     this.requestId = vendorRequestId(input.requestId);
+    if (fields) this.fields = fields;
   }
+}
+
+/** A field name as an identifier path ("Name", "entity.Saledate", "Phones[0].Value"), at most 64 characters. */
+const FIELD_NAME_FORM = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\d{1,3}\])*$/;
+const MAX_FIELD_NAMES = 10;
+
+/**
+ * The field names in the body of a refused request, from the places validation answers keep them: the keys of
+ * `ModelState` or `errors`, or the `field`/`propertyName` of the entries of an `errors` or `ValidationErrors` list.
+ * Only names in the form of an identifier are kept (a sentence never fits), a leading `entity.` or `$.` is dropped,
+ * and no message text is ever read. Empty when the body names none.
+ */
+export function invalidFieldNames(body: unknown): string[] {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return [];
+  const record = body as Record<string, unknown>;
+  const found: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value !== 'string') return;
+    const name = value.trim().replace(/^\$\./, '').replace(/^entity\./i, '');
+    if (name.length <= 64 && FIELD_NAME_FORM.test(name) && !found.includes(name)) found.push(name);
+  };
+  for (const key of ['ModelState', 'modelState', 'errors', 'Errors', 'ValidationErrors', 'validationErrors']) {
+    const value = record[key];
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry !== 'object' || entry === null) continue;
+        const item = entry as Record<string, unknown>;
+        for (const field of ['field', 'Field', 'propertyName', 'PropertyName', 'fieldName', 'FieldName']) add(item[field]);
+      }
+    } else if (typeof value === 'object' && value !== null) {
+      for (const name of Object.keys(value)) add(name);
+    }
+  }
+  return found.slice(0, MAX_FIELD_NAMES);
 }
 
 /**
@@ -329,12 +370,13 @@ export function failureMetadata(error: unknown): FailureMetadata | undefined {
   return requestId === undefined ? { httpStatus: status } : { httpStatus: status, requestId };
 }
 
-/** The whole text of an HTTP error: status, our hint, and a parsed Retry-After in seconds. */
-export function httpErrorMessage(status: number, retryAfter?: string): string {
+/** The whole text of an HTTP error: status, our hint, the fields named as wrong, and a parsed Retry-After in seconds. */
+export function httpErrorMessage(status: number, retryAfter?: string, fields?: readonly string[]): string {
   const retryMs = parseRetryAfterMs(retryAfter);
   return [
     `SuperOffice API request failed with HTTP ${status}`,
     Object.hasOwn(STATUS_HINTS, status) ? STATUS_HINTS[status] : undefined,
+    fields && fields.length > 0 ? `fields SuperOffice named: ${fields.join(', ')}` : undefined,
     retryMs === undefined ? undefined : `retry-after=${Math.ceil(retryMs / 1000)}s`,
   ]
     .filter(Boolean)
@@ -413,7 +455,8 @@ export function redactDeep(value: unknown, redactor?: Redactor, depth = 0): unkn
  */
 export function nestedFailureText(error: unknown): string {
   if (error instanceof SuperofficeHttpError) {
-    return `SuperOffice API request failed with HTTP ${error.status}`;
+    const fields = error.fields && error.fields.length > 0 ? ` (fields SuperOffice named: ${error.fields.join(', ')})` : '';
+    return `SuperOffice API request failed with HTTP ${error.status}${fields}`;
   }
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
     return 'SuperOffice API request timed out.';

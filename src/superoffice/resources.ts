@@ -444,8 +444,11 @@ export async function getProject(client: UpstreamClient, input: { projectId: Rec
 
 // ---- Users and list values ----------------------------------------------------------------------------------------
 
+/** Columns of the users list (the AllUsers archive provider): the associate id is `associateDbId` there. */
+export const USER_COLUMNS = 'associateDbId,fullName,userName,title,personEmail,personId,contactId,role,isActive';
+
 export async function listUsers(client: UpstreamClient, input: { top?: number; skip?: number }): Promise<unknown> {
-  return listAnswer('users', await odataList(client, 'User', [], input));
+  return listAnswer('users', await odataList(client, 'User', [], input, { $select: USER_COLUMNS, $orderBy: 'fullName asc' }));
 }
 
 /** The lists a tool may read values from: the choices on companies, persons, sales, follow-ups, projects and requests. */

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-08
 
 - A filter value with a backslash or a control character is refused before anything is sent, until SuperOffice's
   escaping of those has been tried against a tenant.

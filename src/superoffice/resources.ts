@@ -34,7 +34,7 @@ export const LIST_COLUMNS = {
   Person:
     'personId,fullName,title,contactId,personDirectPhone/formattedNumber,personMobilePhone/formattedNumber,email/emailAddress,personAssociateId,retired',
   Sale: 'saleId,heading,amount,amountWeighted,currency,date,saleStatus,stage,probPercent,associateId,contactId,personId,nextDueDate',
-  Appointment: 'appointmentId,date,endDate,text,type,completed,associateId,contactId,personId,saleId,location',
+  Appointment: 'appointmentId,date,endDate,text,type,completed,associateId,contactId,personId,saleId,projectId,location',
   Ticket: 'ticketId,title,status,ticketStatusName,categoryFullName,priorityName,ownedBy,createdAt,lastChanged,deadline,contactId,personId',
 } as const;
 
@@ -390,6 +390,8 @@ export async function findFollowUps(
     ownerAssociateId?: RecordId;
     companyId?: RecordId;
     saleId?: RecordId;
+    personId?: RecordId;
+    projectId?: RecordId;
     dateFrom?: string;
     dateTo?: string;
     completed?: boolean;
@@ -401,6 +403,8 @@ export async function findFollowUps(
   if (input.ownerAssociateId !== undefined) filters.push(`associateId associateIsOneOf (${idText(input.ownerAssociateId)})`);
   if (input.companyId !== undefined) filters.push(`contactId oneOf (${idText(input.companyId)})`);
   if (input.saleId !== undefined) filters.push(`saleId eq ${idText(input.saleId)}`);
+  if (input.personId !== undefined) filters.push(`personId oneOf (${idText(input.personId)})`);
+  if (input.projectId !== undefined) filters.push(`projectId oneOf (${idText(input.projectId)})`);
   if (input.dateFrom) filters.push(`date after ${odataString(previousDay(input.dateFrom))}`);
   if (input.dateTo) filters.push(`date before ${odataString(nextDay(input.dateTo))}`);
   if (input.completed !== undefined) filters.push(`completed eq ${input.completed ? 1 : 0}`);

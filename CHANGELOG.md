@@ -11,6 +11,13 @@
 - `list_users` asks for the users list's own columns (`associateDbId`, name, user name, email, role, active).
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
+- Meetings with others: `create_followup` takes `participants` (colleagues or contact persons), and
+  `add_followup_participants` adds them to a meeting that is not done. `find_followups` filters on person and project.
+- Projects with members: `project_members` and `add_project_member`.
+- Addresses: companies take `postalAddress` and `streetAddress`, persons `postalAddress`; a change replaces only the
+  parts given.
+- Documents: `find_documents` (on a sale, company, person or project, or by name) and `get_document` (the card).
+- Selections: `find_selections`, `selection_members`, and `add_to_selection` for a static selection.
 - Answers for the working day, each in one call: `my_day` (follow-ups today and overdue, sales past their closing
   date, my active requests), `sales_forecast` (won, lost, open and stalled by month and salesperson), `stale_sales`
   (open sales with no next activity), `customer_history` (a company's follow-ups, sales and requests as one timeline)

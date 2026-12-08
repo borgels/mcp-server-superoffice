@@ -115,6 +115,7 @@ describe('reads', () => {
       { id: '1', createdAt: '2026-12-01T09:00:00', author: 'ida@nordlys.example', visibility: 'external', outsideSender: true, text: 'Hej' },
     ]);
     expect(answer.notice).toContain('outside the company');
+    expect(answer.notice).toContain("request's title");
   });
 
   it('reads only the lists it names', async () => {

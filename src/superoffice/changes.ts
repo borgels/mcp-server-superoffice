@@ -334,8 +334,7 @@ export const followUpRow = z.strictObject({
     .min(1)
     .max(50)
     .optional()
-    .describe('Others taking part: colleagues or contact persons. Recorded as participants; no invitation e-mail unless sendInvitations is true.'),
-  sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
+    .describe('Others taking part: colleagues or contact persons. Recorded as participants; no invitation e-mail is sent (invite_followup_participants sends invitations).'),
   customFields: customFieldsInput,
 });
 
@@ -409,7 +408,7 @@ export function followUpBody(input: FollowUpRow): Record<string, unknown> {
     ...(input.ownerAssociateId !== undefined ? { Associate: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
     ...(input.location !== undefined ? { Location: input.location } : {}),
     ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
-    ...(input.participants !== undefined ? { Participants: participantList(input.participants, input.sendInvitations) } : {}),
+    ...(input.participants !== undefined ? { Participants: participantList(input.participants, false) } : {}),
   };
 }
 

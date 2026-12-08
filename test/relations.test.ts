@@ -1,5 +1,6 @@
 // Participants, project members, addresses, documents and selections: what is sent, and what is refused.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { superofficeToolCatalog } from '../src/gateway.js';
 import { BASE, gateway } from './helpers.js';
 
 const originalEnv = { ...process.env };
@@ -53,23 +54,31 @@ describe('participants', () => {
     expect(result.structuredContent ?? {}).toMatchObject({ added: 1, invitationsSent: false });
   });
 
-  it('send invitations only when asked for in so many words', async () => {
+  it('get an invitation e-mail only through invite_followup_participants, the one marked as sending outside', async () => {
     const { gw, fetchImpl } = gateway({
       [`GET ${BASE}/v1/Appointment/21`]: { body: { AppointmentId: 21, Completed: 'NotStarted', Participants: [] } },
       [`PATCH ${BASE}/v1/Appointment/21`]: { body: { AppointmentId: 21 } },
-      [`POST ${BASE}/v1/Appointment`]: { body: { AppointmentId: 22 } },
     });
-    await gw.callTool('add_followup_participants', { appointmentId: 21, participants: [{ personId: 12 }], sendInvitations: true });
-    await gw.callTool('create_followup', {
+    const invited = await gw.callTool('invite_followup_participants', { appointmentId: 21, participants: [{ personId: 12 }] });
+    expect(invited.isError).toBeUndefined();
+    const patch = calls(fetchImpl).find(call => call.method === 'PATCH')!;
+    expect(patch.body).toEqual([{ op: 'add', path: '/Participants/-', value: { PersonId: 12, SendEmail: true } }]);
+
+    // The tools that never send refuse an argument that would.
+    expect((await gw.callTool('add_followup_participants', { appointmentId: 21, participants: [{ personId: 12 }], sendInvitations: true })).isError).toBe(true);
+    const created = await gw.callTool('create_followup', {
       kind: 'meeting',
       title: 'Opstart',
       start: '2026-12-11T09:00',
       participants: [{ personId: 12 }],
       sendInvitations: true,
     });
-    const writes = calls(fetchImpl).filter(call => call.method !== 'GET');
-    expect(writes[0]!.body).toEqual([{ op: 'add', path: '/Participants/-', value: { PersonId: 12, SendEmail: true } }]);
-    expect(writes[1]!.body).toMatchObject({ Participants: [{ PersonId: 12, SendEmail: true }] });
+    expect(created.isError).toBe(true);
+    expect(calls(fetchImpl).filter(call => call.method !== 'GET')).toHaveLength(1);
+
+    const outside = superofficeToolCatalog.filter(tool => tool.sendsToOutside).map(tool => tool.name);
+    expect(outside).toEqual(expect.arrayContaining(['invite_followup_participants']));
+    for (const name of ['add_followup_participants', 'create_followup', 'create_followups']) expect(outside).not.toContain(name);
   });
 
   it('are not added to a follow-up that is done, and one participant needs exactly one id', async () => {

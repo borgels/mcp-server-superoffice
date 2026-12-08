@@ -197,6 +197,7 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   find_selections: { query: 'nyhedsbrev' },
   selection_members: { selectionId: '91' },
   add_followup_participants: { appointmentId: '21', participants: [{ personId: '12' }] },
+  invite_followup_participants: { appointmentId: '21', participants: [{ personId: '12' }] },
   add_project_member: { projectId: '61', personId: '12' },
   add_to_selection: { selectionId: '91', members: [{ companyId: '11', personId: '12' }] },
   sales_forecast: { dateFrom: '2026-01-01', dateTo: '2026-12-31' },
@@ -236,7 +237,7 @@ describe('tool catalog', () => {
     for (const entry of superofficeToolCatalog) {
       const { upstream, broad, sendsToOutside, ...definition } = entry;
       expect(typeof broad).toBe('boolean');
-      expect(sendsToOutside).toBe(entry.name === 'send_ticket_reply');
+      expect(sendsToOutside).toBe(['send_ticket_reply', 'invite_followup_participants'].includes(entry.name));
       if (broad) expect(entry.riskLevel).toBe('read');
       expect(definition).toEqual(superofficeGatewayTools.find(tool => tool.name === entry.name));
       expect(upstream.length).toBeGreaterThan(0);

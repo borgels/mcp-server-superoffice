@@ -16,6 +16,8 @@
     "dist",
     "README.md",
     "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.txt",
     "CHANGELOG.md",
     ".env.example"
   ],

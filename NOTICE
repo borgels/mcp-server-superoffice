@@ -1,0 +1,13 @@
+mcp-server-superoffice
+Copyright 2026 Borgels Services ApS (VAT DK46601963)
+
+This software is licensed under the Functional Source License, Version 1.1,
+ALv2 Future License (FSL-1.1-ALv2). See LICENSE.
+
+SuperOffice is a trademark of its owner. This is an unofficial server and is
+not made, endorsed or supported by SuperOffice.
+
+The built package (dist/) contains only this project's own code. Its runtime
+dependencies are installed by npm next to it, each with its own license file;
+they and the container image's other third-party software are listed in
+THIRD_PARTY_LICENSES.txt, which is part of the package.

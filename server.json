@@ -7,46 +7,6 @@
     "url": "https://github.com/borgels/mcp-server-superoffice",
     "source": "github"
   },
-  "version": "0.1.0",
-  "packages": [
-    {
-      "registryType": "npm",
-      "registryBaseUrl": "https://registry.npmjs.org",
-      "identifier": "mcp-server-superoffice",
-      "version": "0.1.0",
-      "runtimeHint": "npx",
-      "transport": {
-        "type": "stdio"
-      },
-      "environmentVariables": [
-        {
-          "name": "SUPEROFFICE_ACCESS_TOKEN",
-          "description": "OAuth access token of a SuperOffice user (Bearer).",
-          "isRequired": true,
-          "isSecret": true
-        },
-        {
-          "name": "SUPEROFFICE_BASE_URL",
-          "description": "The tenant web API address, as the webapi_url claim gives it.",
-          "isRequired": true,
-          "placeholder": "https://online.superoffice.com/Cust12345/api"
-        },
-        {
-          "name": "SUPEROFFICE_ENABLE_WRITES",
-          "description": "Enable the write tools.",
-          "format": "boolean",
-          "default": "false"
-        },
-        {
-          "name": "SUPEROFFICE_DISABLED_TOOLS",
-          "description": "Comma-separated tool names to disable."
-        },
-        {
-          "name": "SUPEROFFICE_AUDIT_LOG",
-          "description": "Path of the JSONL audit log. Write tools refuse to run if it cannot be written.",
-          "format": "filepath"
-        }
-      ]
-    }
-  ]
+  "websiteUrl": "https://github.com/borgels/mcp-server-superoffice#quick-start",
+  "version": "0.1.0"
 }

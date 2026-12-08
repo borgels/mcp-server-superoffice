@@ -66,27 +66,26 @@ Verified against the published REST and archive reference only; check in a devel
 
 ## Quick start
 
-Requires Node.js 22 or later, a SuperOffice access token and the tenant's web API address (see above).
+Requires Node.js 22 or later, a SuperOffice access token and the tenant's web API address (see above). The package is not on npm; install it from the tarball attached to a [GitHub release](https://github.com/borgels/mcp-server-superoffice/releases) (replace `0.1.0` with the version you want):
 
 ```bash
-npx mcp-server-superoffice
+npm install -g https://github.com/borgels/mcp-server-superoffice/releases/download/v0.1.0/mcp-server-superoffice-0.1.0.tgz
 ```
 
-Or build from source:
+This puts the `mcp-server-superoffice` command (the stdio server) on your PATH. Or build from source:
 
 ```bash
 git clone https://github.com/borgels/mcp-server-superoffice.git
 cd mcp-server-superoffice
 npm ci
 npm run build
+# the stdio server is then: node dist/transports/stdio.js
 ```
 
 Claude Code:
 
 ```bash
-claude mcp add superoffice \
-  --env SUPEROFFICE_ACCESS_TOKEN=<token> --env SUPEROFFICE_BASE_URL=<webapi_url> \
-  -- npx -y mcp-server-superoffice
+claude mcp add superoffice   --env SUPEROFFICE_ACCESS_TOKEN=<token> --env SUPEROFFICE_BASE_URL=<webapi_url>   -- mcp-server-superoffice
 ```
 
 Claude Desktop (`claude_desktop_config.json`), or any client that launches stdio servers:
@@ -95,8 +94,7 @@ Claude Desktop (`claude_desktop_config.json`), or any client that launches stdio
 {
   "mcpServers": {
     "superoffice": {
-      "command": "npx",
-      "args": ["-y", "mcp-server-superoffice"],
+      "command": "mcp-server-superoffice",
       "env": {
         "SUPEROFFICE_ACCESS_TOKEN": "<token>",
         "SUPEROFFICE_BASE_URL": "<webapi_url>"
@@ -105,6 +103,8 @@ Claude Desktop (`claude_desktop_config.json`), or any client that launches stdio
   }
 }
 ```
+
+From a source checkout, use `"command": "node"` with `"args": ["/path/to/mcp-server-superoffice/dist/transports/stdio.js"]` instead.
 
 ### Docker and HTTP
 
@@ -282,11 +282,9 @@ Project layout:
 
 ## Releasing
 
-1. Bump the version in `package.json`, `server.json` (`version` and the npm package `version`) and `src/version.ts`; tests and CI check that they agree. Update `CHANGELOG.md`. Merge.
+1. Bump the version in `package.json`, `server.json` (`version`) and `src/version.ts`; tests and CI check that they agree. Update `CHANGELOG.md`. Merge.
 2. Tag the merged commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Every version gets its tag, also one that is only used embedded, so each published or vendored package can be traced to its commit.
-3. `release.yml` tests, packs and publishes the tarball to npm through trusted publishing (no stored token; npm adds provenance when the repository is public), then publishes `server.json` to the MCP Registry. Versions already on npm or in the registry are skipped, so a failed run can be re-run. Pre-release tags (`vX.Y.Z-rc.1`) go to the npm dist-tag `next` and not to the registry. `publish.yml` pushes the `vX.Y.Z` image.
-
-The first version of a new package is published by hand; see the header of `.github/workflows/release.yml` (and [docs/NEW-SERVER.md](docs/NEW-SERVER.md)).
+3. `release.yml` tests and packs the tarball and attaches it to a GitHub release for the tag; `publish.yml` pushes the `vX.Y.Z` image. Publishing to npm and the MCP Registry is off until the package has an npm account; the header of `.github/workflows/release.yml` says how to turn it on.
 
 ## License
 
@@ -298,4 +296,4 @@ In plain words:
 - **Not allowed:** making it, or something built from it, available to others as a commercial product or service that competes with it, for example a hosted service with the same functionality.
 - **Becomes Apache-2.0:** each version is also licensed under the Apache License 2.0 from two years after it is released.
 
-The terms in [LICENSE](LICENSE) are what apply; this summary does not replace them.
+The terms in [LICENSE](LICENSE) are what apply; this summary does not replace them. See also [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).

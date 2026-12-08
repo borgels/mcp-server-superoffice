@@ -16,6 +16,10 @@
   request: `update_sales` sends one PATCH per row and no read. Only a change of a phone, e-mail or web address reads
   the record first (to replace its first element or add one), and a follow-up whose start or end alone moves is read
   to check that it does not end before it starts. PUT is no longer among the writes the client sends.
+- NOTICE and THIRD_PARTY_LICENSES.txt, both in the package.
+- The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
+  release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
+  repository variable `NPM_PUBLISH` is `true`.
 
 ## 0.1.0
 

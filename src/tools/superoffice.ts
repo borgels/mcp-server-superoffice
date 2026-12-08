@@ -159,7 +159,8 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   createsRecord?: boolean;
   /**
    * True when the tool can send something to a party outside the company (an e-mail to a customer). Published as
-   * `sendsToOutside` in the gateway catalog, so a host can give it only to roles that may write to customers.
+   * `sendsToOutside` in the gateway catalog, so a host can give it only to roles that may write to customers. A tool
+   * that can e-mail outside the company only with a particular argument is split instead, so the flag holds for every call.
    */
   sendsToOutside?: boolean;
   /**
@@ -833,7 +834,7 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'superoffice_add_followup_participants',
     title: 'Add Follow-up Participants (SuperOffice)',
-    description: `Add colleagues or contact persons to a meeting that is not done, without sending invitations unless sendInvitations is true. With sendInvitations true, SuperOffice e-mails each one named here, and a contact person is outside the company: only when the user has asked for invitations. Those already taking part are not added twice. ${changeNote}`,
+    description: `Add colleagues or contact persons to a meeting that is not done, as participants only: no invitation e-mail is sent. Those already taking part are not added twice. To e-mail invitations, use invite_followup_participants. ${changeNote}`,
     inputShape: {
       appointmentId: recordId.describe('Follow-up (appointment) id.'),
       participants: z
@@ -847,14 +848,39 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
         )
         .min(1)
         .max(50),
-      sendInvitations: z.boolean().optional().describe('true: SuperOffice e-mails an invitation to each participant named here, and a contact person is someone outside the company. Only when the user has asked for invitations. Default false: they are recorded as participants and no e-mail is sent.'),
     },
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Added participants.',
     upstream: [READ('/v1/Appointment/{appointmentId}'), WRITE('PATCH', '/v1/Appointment/{appointmentId}')],
     functions: [],
-    handler: async (client, input) => addFollowUpParticipants(client, input),
+    handler: async (client, input) => addFollowUpParticipants(client, { ...input, sendInvitations: false }),
+  }),
+  defineTool({
+    name: 'superoffice_invite_followup_participants',
+    title: 'Invite to Meeting by E-mail (SuperOffice)',
+    description: `Add colleagues or contact persons to a meeting that is not done and have SuperOffice e-mail each of them an invitation. A contact person is someone outside the company: use it only when the user has asked for invitations to be sent. Those already taking part are not added or invited again. To add participants without e-mail, use add_followup_participants. ${changeNote}`,
+    inputShape: {
+      appointmentId: recordId.describe('Follow-up (appointment) id.'),
+      participants: z
+        .array(
+          z
+            .strictObject({
+              associateId: recordId.optional().describe('A colleague (associate id).'),
+              personId: recordId.optional().describe('A contact person.'),
+            })
+            .refine(value => (value.associateId === undefined) !== (value.personId === undefined), 'either associateId or personId'),
+        )
+        .min(1)
+        .max(50),
+    },
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Invited participants by e-mail.',
+    upstream: [READ('/v1/Appointment/{appointmentId}'), WRITE('PATCH', '/v1/Appointment/{appointmentId}')],
+    sendsToOutside: true,
+    functions: [],
+    handler: async (client, input) => addFollowUpParticipants(client, { ...input, sendInvitations: true }),
   }),
   defineTool({
     name: 'superoffice_delete_followup',

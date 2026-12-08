@@ -139,7 +139,7 @@ describe('a message to a request', () => {
     expect(reply.description).toContain('outside the company');
     expect(note.sendsToOutside).toBe(false);
     expect(note.description).toContain('nothing is sent');
-    expect(superofficeToolCatalog.filter(tool => tool.sendsToOutside).map(tool => tool.name)).toEqual(['send_ticket_reply']);
+    expect(superofficeToolCatalog.filter(tool => tool.sendsToOutside).map(tool => tool.name).sort()).toEqual(['invite_followup_participants', 'send_ticket_reply']);
     expect(superofficeToolCatalog.some(tool => tool.name === 'add_ticket_message')).toBe(false);
   });
 });

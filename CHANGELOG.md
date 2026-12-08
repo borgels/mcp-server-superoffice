@@ -12,9 +12,11 @@
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
 - Meetings with others: `create_followup` takes `participants` (colleagues or contact persons), and
-  `add_followup_participants` adds them to a meeting that is not done. No invitation e-mail goes out unless
-  `sendInvitations` is `true` (each participant is sent with `SendEmail: false` by default); the audit log records the
-  choice. `find_followups` filters on person and project.
+  `add_followup_participants` adds them to a meeting that is not done; neither sends an e-mail (`SendEmail: false`).
+  `invite_followup_participants` adds them and has SuperOffice e-mail each an invitation, and is marked
+  `sendsToOutside` in the gateway catalog, so only a call that can reach someone outside the company carries the mark. `find_followups` filters on person and project.
+- `get_ticket`'s notice about text from outside the company names the request's title as well (often the subject
+  of the customer's e-mail), and comes with the request also without its messages.
 - Projects with members: `project_members` and `add_project_member`.
 - Addresses: companies take `postalAddress` and `streetAddress`, persons `postalAddress`; a change replaces only the
   parts given.

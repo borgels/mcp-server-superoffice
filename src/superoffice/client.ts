@@ -82,7 +82,7 @@ const KEEP_EMPTY_QUERY = new Set(['cc', 'bcc']);
 
 export const ALLOWED_WRITES: ReadonlyArray<{ method: HttpMethod; path: RegExp }> = [
   { method: 'POST', path: /^\/v1\/(Contact|Person|Sale|Appointment|Project|Ticket|TicketMessage)$/ },
-  { method: 'PUT', path: /^\/v1\/(Contact|Person|Sale|Appointment|Project|Ticket)\/\d+$/ },
+  { method: 'PATCH', path: /^\/v1\/(Contact|Person|Sale|Appointment|Project|Ticket)\/\d+$/ },
   { method: 'POST', path: /^\/v1\/Person\/\d+\/MoveTo\/\d+$/ },
   { method: 'POST', path: /^\/v1\/TicketMessage\/\d+\/Send$/ },
   { method: 'DELETE', path: /^\/v1\/Appointment\/\d+$/ },
@@ -142,6 +142,8 @@ export interface UpstreamClient {
   get<T>(path: string, query?: Record<string, QueryValue>): Promise<T>;
   post<T>(path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T>;
   put<T>(path: string, body?: unknown): Promise<T>;
+  /** A JSON Patch (RFC 6902) of an entity: only the fields in the operations change. */
+  patch<T>(path: string, operations: unknown[]): Promise<T>;
   delete<T>(path: string): Promise<T>;
 }
 
@@ -158,6 +160,7 @@ export function readOnlyClient(client: UpstreamClient, toolName: string): Upstre
     get: (path, query) => client.get(path, query),
     post: refuse('POST'),
     put: refuse('PUT'),
+    patch: refuse('PATCH'),
     delete: refuse('DELETE'),
   };
 }
@@ -229,6 +232,10 @@ export class SuperofficeClient implements UpstreamClient {
 
   async put<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>('PUT', this.buildUrl(path), body);
+  }
+
+  async patch<T>(path: string, operations: unknown[]): Promise<T> {
+    return this.request<T>('PATCH', this.buildUrl(path), operations);
   }
 
   async delete<T>(path: string): Promise<T> {

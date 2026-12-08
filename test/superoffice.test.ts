@@ -38,6 +38,8 @@ describe('the client', () => {
     for (const attempt of [
       () => client.post('/v1/User', {}),
       () => client.put('/v1/User/5', {}),
+      () => client.put('/v1/Contact/5', {}),
+      () => client.patch('/v1/User/5', []),
       () => client.delete('/v1/Contact/5'),
       () => client.delete('/v1/Sale/5'),
       () => client.post('/v1/List/Category/Items', {}),
@@ -146,15 +148,46 @@ describe('changes', () => {
     };
     const { gw, fetchImpl } = gateway({
       [`GET ${BASE}/v1/Contact/11`]: { body: current },
-      [`PUT ${BASE}/v1/Contact/11`]: { body: { ...current, Phones: [] } },
+      [`PATCH ${BASE}/v1/Contact/11`]: { body: current },
+      [`GET ${BASE}/v1/Contact/12`]: { body: { ContactId: 12, Phones: [] } },
+      [`PATCH ${BASE}/v1/Contact/12`]: { body: { ContactId: 12 } },
     });
-    const result = await gw.callTool('update_company', { companyId: '11', phone: '+45 70 20 30 41' });
+    const result = await gw.callTool('update_company', { companyId: '11', phone: '+45 70 20 30 41', name: 'Nordlys A/S' });
     expect(result.isError).toBeUndefined();
-    const put = calls(fetchImpl).find(call => call.method === 'PUT')!;
-    expect(put.body).toEqual({
-      ...current,
-      Phones: [{ Value: '+45 70 20 30 41', Description: 'Hovednummer' }, { Value: '+45 70 20 30 49', Description: 'Fax' }],
+    const patch = calls(fetchImpl).find(call => call.method === 'PATCH')!;
+    expect(patch.body).toEqual([
+      { op: 'replace', path: '/Name', value: 'Nordlys A/S' },
+      { op: 'replace', path: '/Phones/0/Value', value: '+45 70 20 30 41' },
+    ]);
+    // Without a first phone number one is added.
+    await gw.callTool('update_company', { companyId: '12', phone: '+45 70 20 30 42' });
+    expect(calls(fetchImpl).filter(call => call.method === 'PATCH')[1]!.body).toEqual([
+      { op: 'add', path: '/Phones/-', value: { Value: '+45 70 20 30 42' } },
+    ]);
+  });
+
+  it('changes a field with one PATCH and no read, so a colleague\'s change to another field is kept', async () => {
+    const { gw, fetchImpl } = gateway({ [`PATCH ${BASE}/v1/Person/21`]: { body: { PersonId: 21, Title: 'Indkøber' } } });
+    const result = await gw.callTool('update_person', { personId: 21, title: 'Indkøber', retired: false });
+    expect(result.isError).toBeUndefined();
+    expect(calls(fetchImpl).map(call => call.method)).toEqual(['PATCH']);
+    expect(calls(fetchImpl)[0]!.body).toEqual([
+      { op: 'replace', path: '/Title', value: 'Indkøber' },
+      { op: 'replace', path: '/Retired', value: false },
+    ]);
+  });
+
+  it('reads a follow-up first only when one end of its time moves, and refuses an end before the start', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/v1/Appointment/41`]: { body: { AppointmentId: 41, StartDate: '2026-12-10T10:00:00', EndDate: '2026-12-10T11:00:00' } },
+      [`PATCH ${BASE}/v1/Appointment/41`]: { body: { AppointmentId: 41 } },
     });
+    const done = await gw.callTool('update_followup', { appointmentId: 41, completed: true });
+    expect(done.isError).toBeUndefined();
+    expect(calls(fetchImpl).map(call => call.method)).toEqual(['PATCH']);
+    const refused = await gw.callTool('update_followup', { appointmentId: 41, end: '2026-12-10T09:00' });
+    expect(refused.isError).toBe(true);
+    expect(calls(fetchImpl).map(call => call.method)).toEqual(['PATCH', 'GET']);
   });
 
   it('refuses a change with no field to change before anything is sent', async () => {
@@ -221,14 +254,22 @@ describe('changes', () => {
   it('marks a sale lost with the reason, and won with its reason and amount', async () => {
     const sale = { SaleId: 31, Status: 'Open', Amount: 1000, Heading: 'Licenser' };
     const { gw, fetchImpl } = gateway({
-      [`GET ${BASE}/v1/Sale/31`]: { body: sale },
-      [`PUT ${BASE}/v1/Sale/31`]: { body: sale },
+      [`PATCH ${BASE}/v1/Sale/31`]: { body: sale },
     });
     await gw.callTool('set_sale_status', { saleId: 31, status: 'lost', reasonId: 2 });
     await gw.callTool('set_sale_status', { saleId: 31, status: 'sold', reasonId: '7', amount: '1250.50', saleDate: '2026-12-08' });
-    const puts = calls(fetchImpl).filter(call => call.method === 'PUT').map(call => call.body);
-    expect(puts[0]).toEqual({ ...sale, Status: 'Lost', Reason: { Id: 2 } });
-    expect(puts[1]).toEqual({ ...sale, Status: 'Sold', ReasonSold: { Id: 7 }, Amount: 1250.5, Saledate: '2026-12-08T00:00:00' });
+    expect(calls(fetchImpl).map(call => call.method)).toEqual(['PATCH', 'PATCH']);
+    const patches = calls(fetchImpl).map(call => call.body);
+    expect(patches[0]).toEqual([
+      { op: 'replace', path: '/Status', value: 'Lost' },
+      { op: 'replace', path: '/Reason', value: { Id: 2 } },
+    ]);
+    expect(patches[1]).toEqual([
+      { op: 'replace', path: '/Amount', value: 1250.5 },
+      { op: 'replace', path: '/Saledate', value: '2026-12-08T00:00:00' },
+      { op: 'replace', path: '/Status', value: 'Sold' },
+      { op: 'replace', path: '/ReasonSold', value: { Id: 7 } },
+    ]);
   });
 
   it('creates a sale as open on the company, with the stage', async () => {
@@ -325,10 +366,13 @@ describe('changes', () => {
 
   it('closes a request', async () => {
     const { gw, fetchImpl } = gateway({
-      [`GET ${BASE}/v1/Ticket/51`]: { body: { TicketId: 51, BaseStatus: 'Active' } },
-      [`PUT ${BASE}/v1/Ticket/51`]: { body: { TicketId: 51, BaseStatus: 'Closed' } },
+      [`PATCH ${BASE}/v1/Ticket/51`]: { body: { TicketId: 51, BaseStatus: 'Closed' } },
     });
     await gw.callTool('update_ticket', { ticketId: 51, status: 'closed', ownerAssociateId: 5 });
-    expect(calls(fetchImpl)[1]!.body).toEqual({ TicketId: 51, BaseStatus: 'Closed', OwnedBy: { AssociateId: 5 } });
+    expect(calls(fetchImpl)).toHaveLength(1);
+    expect(calls(fetchImpl)[0]!.body).toEqual([
+      { op: 'replace', path: '/BaseStatus', value: 'Closed' },
+      { op: 'replace', path: '/OwnedBy', value: { AssociateId: 5 } },
+    ]);
   });
 });

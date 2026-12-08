@@ -563,6 +563,7 @@ export async function updateTicket(
     ticketId: z.infer<typeof recordId>;
     title?: string;
     status?: TicketStatus;
+    postponeUntil?: string;
     categoryId?: z.infer<typeof recordId>;
     priorityId?: z.infer<typeof recordId>;
     ownerAssociateId?: z.infer<typeof recordId>;
@@ -572,7 +573,14 @@ export async function updateTicket(
   const path = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
   const body: Record<string, unknown> = {};
   if (input.title !== undefined) body.Title = input.title;
+  if (input.status === 'postponed' && input.postponeUntil === undefined) {
+    throw new Error('Refused: postponing needs postponeUntil, the time the request becomes active again. Nothing was sent.');
+  }
+  if (input.postponeUntil !== undefined && input.status !== 'postponed') {
+    throw new Error('Refused: postponeUntil is only for status postponed. Nothing was sent.');
+  }
   if (input.status !== undefined) body.BaseStatus = TICKET_STATUS_TEXT[input.status];
+  if (input.postponeUntil !== undefined) body.Activate = seconds(input.postponeUntil);
   if (input.categoryId !== undefined) body.Category = { TicketCategoryId: idNumber(input.categoryId) };
   if (input.priorityId !== undefined) body.Priority = { TicketPriorityId: idNumber(input.priorityId) };
   if (input.ownerAssociateId !== undefined) body.OwnedBy = { AssociateId: idNumber(input.ownerAssociateId) };

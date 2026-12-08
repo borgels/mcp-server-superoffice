@@ -190,6 +190,11 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   list_users: {},
   list_values: { list: 'Rating' },
   describe_fields: { entity: 'sale' },
+  my_day: {},
+  sales_forecast: { dateFrom: '2026-01-01', dateTo: '2026-12-31' },
+  stale_sales: { ownerAssociateId: '5' },
+  customer_history: { companyId: '11' },
+  ticket_queue: { text: 'faktura', olderThanDays: 3 },
   describe_table: { table: 'y_equipment' },
   get_table_row: { table: 'y_equipment', rowId: '7' },
   create_company: { name: 'Nyt Firma ApS' },
@@ -215,7 +220,7 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
 };
 
 /** What every request in the catalog test is answered with: enough for each tool to make all its requests. */
-const SAMPLE_ANSWER = { ok: true, Type: 'inDiary', Completed: 'NotStarted', Participants: [], TicketId: 51, EjMessageId: 71, FromAddress: 'kunde@example.test' };
+const SAMPLE_ANSWER = { ok: true, Type: 'inDiary', Completed: 'NotStarted', Participants: [], TicketId: 51, EjMessageId: 71, FromAddress: 'kunde@example.test', AssociateId: 5 };
 
 describe('tool catalog', () => {
   it('lists every registered tool, matching the gateway definitions', async () => {

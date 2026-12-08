@@ -11,11 +11,16 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [SuperOff
 
 ## Tools
 
-Reads (20):
+Reads (25):
 
 | Tool | Purpose |
 |---|---|
 | `superoffice_whoami` | The signed-in user: associate id, name, role and tenant (fixed form). |
+| `superoffice_my_day` | One user's day: follow-ups today and overdue ones not done, open sales past their closing date, and active requests. |
+| `superoffice_sales_forecast` | Won, lost, open (with weighted amount) and stalled sales by month and salesperson, for up to 24 months (fixed form). |
+| `superoffice_stale_sales` | Open sales with no next activity planned, largest first. |
+| `superoffice_customer_history` | A company's follow-ups, sales and requests as one timeline, newest first. |
+| `superoffice_ticket_queue` | The request queue by owner, priority, status and age, optionally with a text in the title or messages; oldest first with age in days. |
 | `superoffice_find_companies` | Find companies by name, organisation number, category or owner. |
 | `superoffice_get_company` | One company in a fixed form: name, numbers, category, owner, phones, emails, address. |
 | `superoffice_company_overview` | A company with its persons, sales, follow-ups, requests and recent activities in one call. |
@@ -50,7 +55,7 @@ Changes (20, off unless writes are enabled):
 | `superoffice_update_sales` *(batch)* | Change up to 200 sales, one PATCH per row. |
 | `superoffice_set_sale_status` | Mark a sale sold, lost, stalled or open again, with the reason. |
 | `superoffice_create_project`, `superoffice_update_project` | Create or change a project. |
-| `superoffice_create_ticket`, `superoffice_update_ticket` | Create a request with its first text; close or reopen it, change its category, priority or owner. |
+| `superoffice_create_ticket`, `superoffice_update_ticket` | Create a request with its first text; close, reopen or postpone it until a time, change its category, priority or owner. |
 | `superoffice_add_ticket_note` | Add an internal note to a request. Only colleagues see it; nothing is sent. |
 | `superoffice_send_ticket_reply` | Send a reply by e-mail to the customer of the request (outside the company): the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. Marked `sendsToOutside` in the gateway catalog. |
 

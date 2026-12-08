@@ -11,6 +11,11 @@
 - `list_users` asks for the users list's own columns (`associateDbId`, name, user name, email, role, active).
 - A date or time that does not exist (2026-02-30, 25:00) is refused as invalid input instead of failing with a raw
   RangeError.
+- Answers for the working day, each in one call: `my_day` (follow-ups today and overdue, sales past their closing
+  date, my active requests), `sales_forecast` (won, lost, open and stalled by month and salesperson), `stale_sales`
+  (open sales with no next activity), `customer_history` (a company's follow-ups, sales and requests as one timeline)
+  and `ticket_queue` (requests by owner, priority, status and age, with a text in the title or messages).
+- `update_ticket` can postpone a request until a time (`status: postponed` with `postponeUntil`).
 - The tenant's own fields: `describe_fields` gives the user-defined and extra fields of companies, persons, sales,
   projects, follow-ups and requests (key, label, type, list, mandatory). The create and change tools take
   `customFields` by key; a change sends one `replace /CustomFields/<key>` per field named, never the whole set, so the

@@ -40,8 +40,8 @@ describe('MCP tool surface', () => {
   });
 
   it('runs the read tool and labels upstream content as data', async () => {
-    const { mcpClient, fetchImpl } = await connect({ [`GET ${BASE}/items/i1`]: { body: item } });
-    const result = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1' } });
+    const { mcpClient, fetchImpl } = await connect({ [`GET ${BASE}/v1/Sale/901`]: { body: item } });
+    const result = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901' } });
     expect(result.isError).toBeFalsy();
     const [json, note] = texts(result);
     expect(JSON.parse(json ?? '')).toEqual(item);
@@ -51,17 +51,17 @@ describe('MCP tool surface', () => {
 
   it('rejects unknown arguments and path traversal', async () => {
     const { mcpClient, fetchImpl } = await connect();
-    const extra = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1', other: 1 } });
+    const extra = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901', other: 1 } });
     expect(extra.isError).toBe(true);
-    const traversal = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: '..' } });
+    const traversal = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '..' } });
     expect(traversal.isError).toBe(true);
-    expect(texts(traversal).join(' ')).toContain('Invalid itemId');
+    expect(texts(traversal).join(' ')).toContain('saleId');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('refuses the write tool unless writes are enabled, without calling upstream', async () => {
     const { mcpClient, fetchImpl } = await connect();
-    const result = await mcpClient.callTool({ name: 'superoffice_create_item', arguments: { name: 'New' } });
+    const result = await mcpClient.callTool({ name: 'superoffice_create_company', arguments: { name: 'New' } });
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('SUPEROFFICE_ENABLE_WRITES');
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -70,14 +70,14 @@ describe('MCP tool surface', () => {
   it('runs the write tool when enabled and audits it', async () => {
     process.env.SUPEROFFICE_ENABLE_WRITES = 'true';
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'audit.jsonl');
-    const { mcpClient, fetchImpl } = await connect({ [`POST ${BASE}/items`]: { status: 201, body: item } });
+    const { mcpClient, fetchImpl } = await connect({ [`POST ${BASE}/v1/Contact`]: { status: 201, body: item } });
     const result = await mcpClient.callTool({
-      name: 'superoffice_create_item',
+      name: 'superoffice_create_company',
       arguments: { name: 'First item', description: 'text' },
     });
     expect(result.isError).toBeFalsy();
     const init = fetchImpl.mock.calls[0]?.[1];
-    expect(JSON.parse(String(init?.body))).toEqual({ name: 'First item', description: 'text' });
+    expect(JSON.parse(String(init?.body))).toEqual({ Name: 'First item', Description: 'text' });
 
     const lines = auditLines(process.env.SUPEROFFICE_AUDIT_LOG);
     expect(lines.map(line => line.action)).toEqual(['start', 'finish']);
@@ -90,41 +90,42 @@ describe('MCP tool surface', () => {
   it('refuses an unwritable audit log path at startup, but not per server instance', async () => {
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'missing-dir', 'audit.jsonl');
     expect(() => validateStartupConfig()).toThrow('SUPEROFFICE_AUDIT_LOG');
-    expect(() => createSuperofficeGateway({ apiKey: 'tttt-gggg-wwww-vvvv-1', baseUrl: BASE })).toThrow('SUPEROFFICE_AUDIT_LOG');
+    expect(() => createSuperofficeGateway({ accessToken: 'tttt-gggg-wwww-vvvv-1', baseUrl: BASE })).toThrow('SUPEROFFICE_AUDIT_LOG');
 
     // The HTTP transport creates a server per request: read tools keep working.
-    const { mcpClient } = await connect({ [`GET ${BASE}/items/i1`]: { body: item } });
-    const result = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1' } });
+    const { mcpClient } = await connect({ [`GET ${BASE}/v1/Sale/901`]: { body: item } });
+    const result = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901' } });
     expect(result.isError).toBeFalsy();
   });
 
   it('fails closed when the audit log cannot be written before a write', async () => {
     process.env.SUPEROFFICE_ENABLE_WRITES = 'true';
-    const { mcpClient, fetchImpl } = await connect({ [`POST ${BASE}/items`]: { body: item } });
+    const { mcpClient, fetchImpl } = await connect({ [`POST ${BASE}/v1/Contact`]: { body: item } });
     // The log becomes unwritable after startup.
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'missing-dir', 'audit.jsonl');
-    const result = await mcpClient.callTool({ name: 'superoffice_create_item', arguments: { name: 'x' } });
+    const result = await mcpClient.callTool({ name: 'superoffice_create_company', arguments: { name: 'x' } });
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('Audit log is not writable');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('removes disabled tools and refuses unknown names', async () => {
-    process.env.SUPEROFFICE_DISABLED_TOOLS = 'create_item,create_items,set_item_prices';
+    const writes = SUPEROFFICE_TOOLS.filter(t => !t.annotations.readOnlyHint).map(t => t.name.replace('superoffice_', ''));
+    process.env.SUPEROFFICE_DISABLED_TOOLS = writes.join(',');
     const { mcpClient } = await connect();
     const { tools } = await mcpClient.listTools();
-    expect(tools.map(t => t.name)).toEqual(['superoffice_get_item', 'superoffice_get_invoice']);
+    expect(tools.map(t => t.name)).toEqual(SUPEROFFICE_TOOLS.filter(t => t.annotations.readOnlyHint).map(t => t.name));
 
     process.env.SUPEROFFICE_DISABLED_TOOLS = 'no_such_tool';
-    expect(() => createServer({ clientOptions: { apiKey: 'k' } })).toThrow('SUPEROFFICE_DISABLED_TOOLS');
+    expect(() => createServer({ clientOptions: { accessToken: 'k' } })).toThrow('SUPEROFFICE_DISABLED_TOOLS');
   });
 
   it('logs only a summary of upstream errors', async () => {
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'audit.jsonl');
     const { mcpClient } = await connect({
-      [`GET ${BASE}/items/i1`]: { status: 400, body: { message: 'bad value: jane@vendor.test' } },
+      [`GET ${BASE}/v1/Sale/901`]: { status: 400, body: { message: 'bad value: jane@vendor.test' } },
     });
-    const result = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1' } });
+    const result = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901' } });
     expect(result.isError).toBe(true);
     const lines = auditLines(process.env.SUPEROFFICE_AUDIT_LOG);
     expect(lines.at(-1)).toMatchObject({ action: 'error', httpStatus: 400 });
@@ -138,23 +139,23 @@ describe('write gate beyond annotations', () => {
     const client = makeClient(fetchImpl);
     const misannotated = {
       ...SUPEROFFICE_TOOLS[0]!,
-      name: 'superoffice_get_item',
-      handler: async (c: UpstreamClient) => c.post('/items', { name: 'x' }),
+      name: 'superoffice_get_sale',
+      handler: async (c: UpstreamClient) => c.post('/v1/Contact', { Name: 'x' }),
     };
-    await expect(executeTool(misannotated, client, { itemId: 'i1' })).rejects.toThrow(/Read-only tool .* POST/);
+    await expect(executeTool(misannotated, client, { saleId: '901' })).rejects.toThrow(/Read-only tool .* POST/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('redacts error text centrally on the MCP path', async () => {
     // A handler that throws a raw, unredacted error.
-    const tool = SUPEROFFICE_TOOLS.find(t => t.name === 'superoffice_get_item')!;
+    const tool = SUPEROFFICE_TOOLS.find(t => t.name === 'superoffice_get_sale')!;
     const original = tool.handler;
     tool.handler = async () => {
-      throw new Error('failed: key test-api-key, header X-API-Key: other-secret, {"apiKey":"third-secret"}');
+      throw new Error('failed: key test-api-key, header X-API-Key: other-secret, {"accessToken":"third-secret"}');
     };
     try {
       const { mcpClient } = await connect();
-      const result = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1' } });
+      const result = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901' } });
       expect(result.isError).toBe(true);
       const text = texts(result).join(' ');
       expect(text).toContain('‹redacted›');
@@ -169,13 +170,15 @@ describe('write gate beyond annotations', () => {
 
 describe('gateway export', () => {
   it('exposes tools without the prefix and with valid JSON Schemas', () => {
-    expect(superofficeGatewayTools.map(t => [t.name, t.riskLevel, t.enabledByDefault])).toEqual([
-      ['get_item', 'read', true],
-      ['get_invoice', 'read', true],
-      ['create_item', 'destructive', false],
-      ['create_items', 'destructive', false],
-      ['set_item_prices', 'destructive', false],
-    ]);
+    expect(superofficeGatewayTools.map(t => [t.name, t.riskLevel, t.enabledByDefault])).toEqual(
+      SUPEROFFICE_TOOLS.map(t => [
+        t.name.replace('superoffice_', ''),
+        t.annotations.readOnlyHint ? 'read' : 'destructive',
+        t.annotations.readOnlyHint,
+      ]),
+    );
+    expect(superofficeGatewayTools.filter(t => t.riskLevel === 'read')).toHaveLength(17);
+    expect(superofficeGatewayTools.filter(t => t.riskLevel !== 'read')).toHaveLength(19);
     const ajv = new Ajv({ strict: true });
     for (const tool of superofficeGatewayTools) {
       expect(() => ajv.compile(tool.inputSchema), tool.name).not.toThrow();
@@ -185,17 +188,17 @@ describe('gateway export', () => {
 
   it('validates input, applies the policy and records the caller', async () => {
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'audit.jsonl');
-    const { gw, fetchImpl } = gateway({ [`GET ${BASE}/items/i1`]: { body: item } });
+    const { gw, fetchImpl } = gateway({ [`GET ${BASE}/v1/Sale/901`]: { body: item } });
 
-    const ok = await gw.callTool('get_item', { itemId: 'i1' }, { caller: 'user@vendor.test', requestId: 'req-1' });
+    const ok = await gw.callTool('get_sale', { saleId: '901' }, { caller: 'user@vendor.test', requestId: 'req-1' });
     expect(ok.isError).toBeUndefined();
     expect(ok.structuredContent).toEqual(item);
 
-    const invalid = await gw.callTool('get_item', { itemId: 'i1', extra: true });
+    const invalid = await gw.callTool('get_sale', { saleId: '901', extra: true });
     expect(invalid.isError).toBe(true);
     const unknown = await gw.callTool('delete_everything', {});
     expect(unknown.isError).toBe(true);
-    const write = await gw.callTool('create_item', { name: 'x' });
+    const write = await gw.callTool('create_company', { name: 'x' });
     expect(write.isError).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 

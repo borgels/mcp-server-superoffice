@@ -22,16 +22,16 @@ afterEach(() => {
 
 type AuditRecord = Record<string, unknown>;
 
-const KEY_A = `tenant-a-${'a'.repeat(12)}`;
-const KEY_B = `tenant-b-${'b'.repeat(12)}`;
+const KEY_A = `qwzvyk-a-${'a'.repeat(12)}`;
+const KEY_B = `qwzvyk-b-${'b'.repeat(12)}`;
 // Longer than every cut the audit makes (64 for field names, 100 for tool names, 200 for reasons), so a
 // key that was cut before it was redacted would show.
 const LONG_KEY = `long-${'k'.repeat(250)}`;
 
 function routes() {
   return stubFetch({
-    [`GET ${BASE}/items/i1`]: { body: { id: 'i1' } },
-    [`POST ${BASE}/items`]: { body: { id: 'new' } },
+    [`GET ${BASE}/v1/Sale/901`]: { body: { id: 'i1' } },
+    [`POST ${BASE}/v1/Contact`]: { body: { id: 'new' } },
   });
 }
 
@@ -50,7 +50,7 @@ function heldFetch() {
   });
   const keys: string[] = [];
   const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
-    keys.push(String((init?.headers as Record<string, string> | undefined)?.[API_KEY_HEADER] ?? ''));
+    keys.push(String((init?.headers as Record<string, string> | undefined)?.[API_KEY_HEADER] ?? '').replace(/^Bearer /, ''));
     signalStarted();
     await gate;
     return json({ id: 'i1' });
@@ -60,27 +60,27 @@ function heldFetch() {
 
 describe('audit records', () => {
   it('are never written with a key the redactor cannot protect: a short key is refused', () => {
-    for (const apiKey of ['abc123', 'k', '1234567', '123456789012345']) {
-      expect(() => createSuperofficeGateway({ apiKey, baseUrl: BASE, policy: {} }), apiKey).toThrow(/key was refused/);
-      expect(() => createSuperofficeGateway({ apiKey, baseUrl: BASE }), apiKey).toThrow(/key was refused/);
+    for (const accessToken of ['abc123', 'k', '1234567', '123456789012345']) {
+      expect(() => createSuperofficeGateway({ accessToken, baseUrl: BASE, policy: {} }), accessToken).toThrow(/key was refused/);
+      expect(() => createSuperofficeGateway({ accessToken, baseUrl: BASE }), accessToken).toThrow(/key was refused/);
     }
-    expect(() => createSuperofficeGateway({ apiKey: '1234567890123456', baseUrl: BASE, policy: {} })).not.toThrow();
+    expect(() => createSuperofficeGateway({ accessToken: '1234567890123456', baseUrl: BASE, policy: {} })).not.toThrow();
   });
 
   it('keep the instance key out, refusals, input and metadata included', async () => {
     const records: AuditRecord[] = [];
     const gw = createSuperofficeGateway({
-      apiKey: LONG_KEY,
+      accessToken: LONG_KEY,
       baseUrl: BASE,
       fetchImpl: routes() as unknown as typeof fetch,
       policy: { audit: record => void records.push(record) },
     });
     const metadata = { caller: `person ${LONG_KEY}`, requestId: LONG_KEY };
     await gw.callTool(LONG_KEY, {}, metadata);
-    await gw.callTool(`get_${LONG_KEY}`, { itemId: 'i1' }, metadata);
-    await gw.callTool('get_item', { [LONG_KEY]: 'x', itemId: 'i1' }, metadata);
-    await gw.callTool('get_item', { itemId: LONG_KEY }, metadata);
-    await gw.callTool('create_item', { name: LONG_KEY, description: LONG_KEY }, metadata);
+    await gw.callTool(`get_${LONG_KEY}`, { saleId: '901' }, metadata);
+    await gw.callTool('get_sale', { [LONG_KEY]: 'x', saleId: '901' }, metadata);
+    await gw.callTool('get_sale', { saleId: LONG_KEY }, metadata);
+    await gw.callTool('create_company', { name: LONG_KEY, description: LONG_KEY }, metadata);
 
     expect(records.length).toBeGreaterThanOrEqual(5);
     const text = JSON.stringify(records);
@@ -96,24 +96,24 @@ describe('call scopes', () => {
     const held = heldFetch();
     const sinkA: AuditRecord[] = [];
     const sinkB: AuditRecord[] = [];
-    const a = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: held.fetchImpl, policy: { audit: r => void sinkA.push(r) } });
+    const a = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: held.fetchImpl, policy: { audit: r => void sinkA.push(r) } });
     const b = createSuperofficeGateway({
-      apiKey: KEY_B,
+      accessToken: KEY_B,
       baseUrl: BASE,
       fetchImpl: routes() as unknown as typeof fetch,
       policy: { enableWrites: true, audit: r => void sinkB.push(r) },
     });
 
     // A starts and waits inside its upstream request; B runs a read and a write meanwhile; then A resumes.
-    const pendingA = a.callTool('get_item', { itemId: 'i1' }, { requestId: 'a' });
+    const pendingA = a.callTool('get_sale', { saleId: '901' }, { requestId: 'a' });
     await held.started;
     expect(held.keys).toEqual([KEY_A]);
-    expect((await b.callTool('get_item', { itemId: 'i1' }, { requestId: 'b1' })).isError).toBeUndefined();
-    expect((await b.callTool('create_item', { name: 'n' }, { requestId: 'b2' })).isError).toBeUndefined();
+    expect((await b.callTool('get_sale', { saleId: '901' }, { requestId: 'b1' })).isError).toBeUndefined();
+    expect((await b.callTool('create_company', { name: 'n' }, { requestId: 'b2' })).isError).toBeUndefined();
     held.release();
     expect((await pendingA).isError).toBeUndefined();
     // After resuming, A still cannot write: its own policy, not B's.
-    expect((await a.callTool('create_item', { name: 'n' }, { requestId: 'a2' })).isError).toBe(true);
+    expect((await a.callTool('create_company', { name: 'n' }, { requestId: 'a2' })).isError).toBe(true);
 
     expect(sinkA.filter(r => r.requestId === 'a').map(r => r.action)).toEqual(['start', 'finish']);
     expect(new Set(sinkA.map(r => r.requestId))).toEqual(new Set(['a', 'a2']));
@@ -125,10 +125,10 @@ describe('call scopes', () => {
     // allows no writes) tries a write: refused, nothing sent, and nothing of B's in A's sink.
     const sinkA: AuditRecord[] = [];
     const fetchB = routes();
-    const b = createSuperofficeGateway({ apiKey: KEY_B, baseUrl: BASE, fetchImpl: fetchB as unknown as typeof fetch });
+    const b = createSuperofficeGateway({ accessToken: KEY_B, baseUrl: BASE, fetchImpl: fetchB as unknown as typeof fetch });
     const nested: Array<Promise<{ isError?: boolean; content: Array<{ text: string }> }>> = [];
     const a = createSuperofficeGateway({
-      apiKey: KEY_A,
+      accessToken: KEY_A,
       baseUrl: BASE,
       fetchImpl: routes() as unknown as typeof fetch,
       policy: {
@@ -136,12 +136,12 @@ describe('call scopes', () => {
         audit: record => {
           sinkA.push(record);
           if (record.action === 'start' && nested.length === 0) {
-            nested.push(b.callTool('create_item', { name: 'n' }, { requestId: 'b' }));
+            nested.push(b.callTool('create_company', { name: 'n' }, { requestId: 'b' }));
           }
         },
       },
     });
-    expect((await a.callTool('create_item', { name: 'n' }, { requestId: 'a' })).isError).toBeUndefined();
+    expect((await a.callTool('create_company', { name: 'n' }, { requestId: 'a' })).isError).toBeUndefined();
     const fromInside = await nested[0]!;
     expect(fromInside.isError).toBe(true);
     expect(texts(fromInside).join(' ')).toMatch(/SUPEROFFICE_ENABLE_WRITES/);
@@ -154,14 +154,14 @@ describe('call scopes', () => {
     // policy without writes) tries a write: refused. After B returns, A's own write still goes through.
     process.env.SUPEROFFICE_ENABLE_WRITES = 'true';
     const fetchB = routes();
-    const b = createSuperofficeGateway({ apiKey: KEY_B, baseUrl: BASE, fetchImpl: fetchB as unknown as typeof fetch, policy: {} });
+    const b = createSuperofficeGateway({ accessToken: KEY_B, baseUrl: BASE, fetchImpl: fetchB as unknown as typeof fetch, policy: {} });
     let fromInside: { isError?: boolean } | undefined;
     const fetchA = (async () => {
-      fromInside = await b.callTool('create_item', { name: 'n' });
+      fromInside = await b.callTool('create_company', { name: 'n' });
       return json({ id: 'new' });
     }) as unknown as typeof fetch;
-    const a = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchA });
-    expect((await a.callTool('create_item', { name: 'n' })).isError).toBeUndefined();
+    const a = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: fetchA });
+    expect((await a.callTool('create_company', { name: 'n' })).isError).toBeUndefined();
     expect(fromInside?.isError).toBe(true);
     expect(fetchB).not.toHaveBeenCalled();
   });
@@ -173,7 +173,7 @@ describe('call scopes', () => {
     const created: Array<{ where: string; error: unknown }> = [];
     const tryCreate = (where: string) => {
       try {
-        createSuperofficeGateway({ apiKey: KEY_B, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch });
+        createSuperofficeGateway({ accessToken: KEY_B, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch });
         created.push({ where, error: undefined });
       } catch (error) {
         created.push({ where, error });
@@ -184,7 +184,7 @@ describe('call scopes', () => {
       return json({ id: 'i1' });
     }) as unknown as typeof fetch;
     const a = createSuperofficeGateway({
-      apiKey: KEY_A,
+      accessToken: KEY_A,
       baseUrl: BASE,
       fetchImpl: fetchA,
       policy: {
@@ -193,7 +193,7 @@ describe('call scopes', () => {
         },
       },
     });
-    expect((await a.callTool('get_item', { itemId: 'i1' })).isError).toBeUndefined();
+    expect((await a.callTool('get_sale', { saleId: '901' })).isError).toBeUndefined();
     expect(created.map(c => c.where).sort()).toEqual(['fetch', 'sink']);
     for (const c of created) {
       expect(String(c.error), c.where).toMatch(/SUPEROFFICE_DISABLED_TOOLS names 1 unknown tool/);
@@ -203,7 +203,7 @@ describe('call scopes', () => {
   it('never send a write upstream when the start record is refused', async () => {
     const fetchImpl = routes();
     const gw = createSuperofficeGateway({
-      apiKey: KEY_A,
+      accessToken: KEY_A,
       baseUrl: BASE,
       fetchImpl: fetchImpl as unknown as typeof fetch,
       policy: {
@@ -213,21 +213,21 @@ describe('call scopes', () => {
         },
       },
     });
-    expect((await gw.callTool('get_item', { itemId: 'i1' })).isError).toBeUndefined();
-    const write = await gw.callTool('create_item', { name: 'n' });
+    expect((await gw.callTool('get_sale', { saleId: '901' })).isError).toBeUndefined();
+    const write = await gw.callTool('create_company', { name: 'n' });
     expect(write.isError).toBe(true);
     expect(fetchImpl.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toEqual([]);
   });
 
   it('name the host, not an environment variable, when a host policy refuses', async () => {
     const gw = createSuperofficeGateway({
-      apiKey: KEY_A,
+      accessToken: KEY_A,
       baseUrl: BASE,
       fetchImpl: routes() as unknown as typeof fetch,
-      policy: { disabledTools: ['get_item'] },
+      policy: { disabledTools: ['get_sale'] },
     });
-    const disabled = texts(await gw.callTool('get_item', { itemId: 'i1' })).join(' ');
-    const write = texts(await gw.callTool('create_item', { name: 'n' })).join(' ');
+    const disabled = texts(await gw.callTool('get_sale', { saleId: '901' })).join(' ');
+    const write = texts(await gw.callTool('create_company', { name: 'n' })).join(' ');
     for (const text of [disabled, write]) {
       expect(text).not.toMatch(/SUPEROFFICE_/);
       expect(text).toMatch(/host/);

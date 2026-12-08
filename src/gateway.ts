@@ -34,9 +34,9 @@ import {
  * instance policy and audit are shared with the MCP server in
  * src/tools/superoffice.ts.
  *
- * Several gateway instances (for superoffice one per tenant) can run in one
+ * Several gateway instances (for example one per tenant) can run in one
  * process. Each instance uses only the credentials passed to
- * createSuperofficeGateway (never SUPEROFFICE_API_KEY or SUPEROFFICE_BASE_URL from the
+ * createSuperofficeGateway (never SUPEROFFICE_ACCESS_TOKEN or SUPEROFFICE_BASE_URL from the
  * environment) and redacts errors with its own secrets only.
  *
  * Instance policy (writes, disabled tools, audit) comes from the host when it
@@ -157,9 +157,9 @@ export interface GatewayToolCatalogEntry {
   readonly broad: boolean;
 }
 
-export interface SuperofficeGatewayOptions extends Omit<SuperofficeClientOptions, 'apiKey' | 'baseUrl' | 'credentialEnv'> {
-  /** API key of this instance. Required; never read from the environment. */
-  apiKey: string;
+export interface SuperofficeGatewayOptions extends Omit<SuperofficeClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv'> {
+  /** access token of this instance. Required; never read from the environment. */
+  accessToken: string;
   /** API base URL of this instance. Required; never read from the environment. */
   baseUrl: string;
   /**
@@ -247,7 +247,7 @@ export const superofficeToolCatalog: readonly GatewayToolCatalogEntry[] = deepFr
 /**
  * What the server says about itself for a host that labels and checks tools: the version of the business function
  * list its tools are labelled against (src/functions.ts), and the vendor's API version when it is known (`"v2"`, a
- * date), so a host can see when either has changed. The Superoffice API has no version of its own, so it is null here.
+ * date), so a host can see when either has changed. The SuperOffice API has no version of its own, so it is null here.
  */
 export interface GatewayServerInfo {
   readonly functionsVersion: number;
@@ -256,7 +256,7 @@ export interface GatewayServerInfo {
 
 export const superofficeServerInfo: GatewayServerInfo = Object.freeze({ functionsVersion: FUNCTIONS_VERSION, vendorApi: null });
 
-function requiredCredential(options: SuperofficeGatewayOptions, name: 'apiKey' | 'baseUrl'): string {
+function requiredCredential(options: SuperofficeGatewayOptions, name: 'accessToken' | 'baseUrl'): string {
   const value: unknown = (options as Partial<SuperofficeGatewayOptions> | undefined)?.[name];
   if (typeof value !== 'string' || value.trim() === '') {
     throw new ConfigError(
@@ -265,58 +265,58 @@ function requiredCredential(options: SuperofficeGatewayOptions, name: 'apiKey' |
   }
   // Key admission (src/key-admission.ts): printable ASCII of 16 characters or more, sharing no piece with any text of
   // ours. Checked before anything is built from the key; the refusal is a fixed text that holds no piece of it.
-  if (name === 'apiKey' && !admitsKey(value.trim())) {
+  if (name === 'accessToken' && !admitsKey(value.trim())) {
     throw new ConfigError(keyRefusedText(value.trim()));
   }
   return value.trim();
 }
 
 /**
- * Create one gateway instance. `apiKey` and `baseUrl` are required and
+ * Create one gateway instance. `accessToken` and `baseUrl` are required and
  * are the only credentials the instance uses; a missing value fails here.
  */
 export function createSuperofficeGateway(options: SuperofficeGatewayOptions) {
-  let apiKey: string | undefined;
+  let accessToken: string | undefined;
   let guard: Redactor | undefined;
   // What the host gave, admitted or not: every error is masked against it.
-  const given: unknown = (options as Partial<SuperofficeGatewayOptions> | undefined)?.apiKey;
+  const given: unknown = (options as Partial<SuperofficeGatewayOptions> | undefined)?.accessToken;
   const secrets = typeof given === 'string' ? [given, given.trim()] : [];
   try {
     // Admission first, before a redactor is built from the key.
-    apiKey = requiredCredential(options, 'apiKey');
+    accessToken = requiredCredential(options, 'accessToken');
     // Our own fixed texts, the tool list and a construction error are checked by piece (forRecords): none of them
     // holds text from a caller or from the system.
-    guard = new SecretRedactor().addSecret(apiKey).forRecords;
+    guard = new SecretRedactor().addSecret(accessToken).forRecords;
     // The fixed outputs of the sink check (src/fallbacks.ts) must hold no piece of the key.
     if (leaksSecret(fixedOutputs(), guard)) {
-      throw new ConfigError(keyRefusedText(apiKey));
+      throw new ConfigError(keyRefusedText(accessToken));
     }
-    const gateway = buildGateway(options, apiKey);
+    const gateway = buildGateway(options, accessToken);
     // The tool list leaves the gateway as it is: a key that shares a piece with it is refused.
     if (leaksSecret(gateway.tools, guard)) {
-      throw new ConfigError(keyRefusedText(apiKey));
+      throw new ConfigError(keyRefusedText(accessToken));
     }
     return gateway;
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     let message = raw;
-    if (guard && apiKey !== undefined) {
+    if (guard && accessToken !== undefined) {
       // Redacted, then checked whole as the very last step: a message that still holds a piece of the key becomes
       // the fixed refusal.
       message = guard.redact(raw);
-      if (leaksSecret(message, guard)) message = keyRefusedText(apiKey);
+      if (leaksSecret(message, guard)) message = keyRefusedText(accessToken);
     }
     // A fresh error in final form (src/key-admission.ts, sealedError): no cause, a stack without frames, and name,
     // message and stack masked against the key. Then the sink check on the finished object.
     const final = sealedError(error instanceof ConfigError ? new ConfigError(message) : new Error(message), ...secrets);
-    if (guard && apiKey !== undefined && leaksSecret(final, guard)) {
-      throw sealedError(new ConfigError(keyRefusedText(apiKey)), ...secrets);
+    if (guard && accessToken !== undefined && leaksSecret(final, guard)) {
+      throw sealedError(new ConfigError(keyRefusedText(accessToken)), ...secrets);
     }
     throw final;
   }
 }
 
-function buildGateway(options: SuperofficeGatewayOptions, apiKey: string) {
+function buildGateway(options: SuperofficeGatewayOptions, accessToken: string) {
   const baseUrl = requiredCredential(options, 'baseUrl');
   const { policy: hostPolicy, ...clientOptions } = options;
   const policy =
@@ -328,7 +328,7 @@ function buildGateway(options: SuperofficeGatewayOptions, apiKey: string) {
   }
   const client = new SuperofficeClient({
     ...clientOptions,
-    apiKey,
+    accessToken,
     baseUrl,
     credentialEnv: {},
     // Under a host's policy nothing is read from the environment, this switch included.
@@ -389,7 +389,7 @@ function buildGateway(options: SuperofficeGatewayOptions, apiKey: string) {
       const tool = name ? findTool(`${TOOL_PREFIX}${stripPrefix(name)}`) : undefined;
       if (!tool) {
         // Redacted before it is cut short: a cut key would no longer match the redactor.
-        const reason = `Unsupported Superoffice gateway tool: ${redactor.redact(String(toolName)).slice(0, 100)}`;
+        const reason = `Unsupported SuperOffice gateway tool: ${redactor.redact(String(toolName)).slice(0, 100)}`;
         await auditRejectedCall(String(toolName), input, reason, context);
         return errorResult(redactor.redact(reason));
       }

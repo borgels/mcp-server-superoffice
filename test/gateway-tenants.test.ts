@@ -46,19 +46,19 @@ function headersOf(init?: RequestInit): Record<string, string> {
 }
 
 describe('explicit gateway credentials', () => {
-  it('requires apiKey and baseUrl and ignores the environment', () => {
-    process.env.SUPEROFFICE_API_KEY = ENV_KEY;
+  it('requires accessToken and baseUrl and ignores the environment', () => {
+    process.env.SUPEROFFICE_ACCESS_TOKEN = ENV_KEY;
     process.env.SUPEROFFICE_BASE_URL = BASE;
 
-    expect(() => createSuperofficeGateway({ baseUrl: BASE } as never)).toThrow(/requires options\.apiKey/);
-    expect(() => createSuperofficeGateway({ apiKey: KEY_A } as never)).toThrow(/requires options\.baseUrl/);
-    expect(() => createSuperofficeGateway({ apiKey: '  ', baseUrl: BASE })).toThrow(/requires options\.apiKey/);
-    expect(() => createSuperofficeGateway(undefined as never)).toThrow(/requires options\.apiKey/);
+    expect(() => createSuperofficeGateway({ baseUrl: BASE } as never)).toThrow(/requires options\.accessToken/);
+    expect(() => createSuperofficeGateway({ accessToken: KEY_A } as never)).toThrow(/requires options\.baseUrl/);
+    expect(() => createSuperofficeGateway({ accessToken: '  ', baseUrl: BASE })).toThrow(/requires options\.accessToken/);
+    expect(() => createSuperofficeGateway(undefined as never)).toThrow(/requires options\.accessToken/);
   });
 
   it('never reads credential variables from process.env, even when they are set', async () => {
     const reads = new Set<string>();
-    const env = { ...process.env, SUPEROFFICE_API_KEY: ENV_KEY, SUPEROFFICE_BASE_URL: BASE };
+    const env = { ...process.env, SUPEROFFICE_ACCESS_TOKEN: ENV_KEY, SUPEROFFICE_BASE_URL: BASE };
     process.env = new Proxy(env, {
       get(target, property, receiver) {
         if (typeof property === 'string') {
@@ -68,42 +68,42 @@ describe('explicit gateway credentials', () => {
       },
     });
 
-    expect(() => createSuperofficeGateway({ baseUrl: BASE } as never)).toThrow(/requires options\.apiKey/);
+    expect(() => createSuperofficeGateway({ baseUrl: BASE } as never)).toThrow(/requires options\.accessToken/);
 
-    const fetchImpl = stubFetch({ [`GET ${BASE}/items/i1`]: { body: { id: 'i1' } } });
-    const gw = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
-    const result = await gw.callTool('get_item', { itemId: 'i1' });
+    const fetchImpl = stubFetch({ [`GET ${BASE}/v1/Sale/901`]: { body: { id: 'i1' } } });
+    const gw = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const result = await gw.callTool('get_sale', { saleId: '901' });
     expect(result.isError).toBeUndefined();
-    expect(headersOf(fetchImpl.mock.calls[0]?.[1])[API_KEY_HEADER]).toBe(KEY_A);
+    expect(headersOf(fetchImpl.mock.calls[0]?.[1])[API_KEY_HEADER]).toBe(`Bearer ${KEY_A}`);
 
-    expect(reads.has('SUPEROFFICE_API_KEY')).toBe(false);
+    expect(reads.has('SUPEROFFICE_ACCESS_TOKEN')).toBe(false);
     expect(reads.has('SUPEROFFICE_BASE_URL')).toBe(false);
   });
 
   it('still reads credentials from the environment in the standalone client', async () => {
-    process.env.SUPEROFFICE_API_KEY = ENV_KEY;
+    process.env.SUPEROFFICE_ACCESS_TOKEN = ENV_KEY;
     process.env.SUPEROFFICE_BASE_URL = BASE;
     const fetchImpl = vi.fn(async () => Response.json({})) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
-    await new SuperofficeClient({ fetchImpl }).get('/items/1');
-    expect(headersOf(fetchImpl.mock.calls[0]?.[1] as RequestInit)[API_KEY_HEADER]).toBe(ENV_KEY);
+    await new SuperofficeClient({ fetchImpl }).get('/v1/Sale/1');
+    expect(headersOf(fetchImpl.mock.calls[0]?.[1] as RequestInit)[API_KEY_HEADER]).toBe(`Bearer ${ENV_KEY}`);
   });
 });
 
 describe('per-instance redaction', () => {
   it('redacts each instance’s own key in its tool results', async () => {
-    const a = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: echoingFetch(KEY_A) });
-    const b = createSuperofficeGateway({ apiKey: KEY_B, baseUrl: BASE, fetchImpl: echoingFetch(KEY_B) });
+    const a = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: echoingFetch(KEY_A) });
+    const b = createSuperofficeGateway({ accessToken: KEY_B, baseUrl: BASE, fetchImpl: echoingFetch(KEY_B) });
 
-    const resultA = texts(await a.callTool('get_item', { itemId: 'i1' })).join(' ');
-    const resultB = texts(await b.callTool('get_item', { itemId: 'i1' })).join(' ');
+    const resultA = texts(await a.callTool('get_sale', { saleId: '901' })).join(' ');
+    const resultB = texts(await b.callTool('get_sale', { saleId: '901' })).join(' ');
     // The echoing error body is never read into the result; the key is not there in any form.
     expect(resultA).not.toContain(KEY_A);
     expect(resultB).not.toContain(KEY_B);
   });
 
   it('keeps redactors separate: an instance holds only its own secrets', () => {
-    const a = new SuperofficeClient({ apiKey: KEY_A, baseUrl: BASE, credentialEnv: {} });
-    const b = new SuperofficeClient({ apiKey: KEY_B, baseUrl: BASE, credentialEnv: {} });
+    const a = new SuperofficeClient({ accessToken: KEY_A, baseUrl: BASE, credentialEnv: {} });
+    const b = new SuperofficeClient({ accessToken: KEY_B, baseUrl: BASE, credentialEnv: {} });
     expect(a.redactor.hasSecret(KEY_A)).toBe(true);
     expect(a.redactor.hasSecret(KEY_B)).toBe(false);
     expect(b.redactor.hasSecret(KEY_B)).toBe(true);
@@ -114,9 +114,9 @@ describe('per-instance redaction', () => {
 
   it('does not accumulate keys of earlier instances', () => {
     for (let index = 0; index < 200; index += 1) {
-      createSuperofficeGateway({ apiKey: `short-lived-key-${index}`, baseUrl: BASE });
+      createSuperofficeGateway({ accessToken: `short-lived-key-${index}`, baseUrl: BASE });
     }
-    const fresh = new SuperofficeClient({ apiKey: KEY_A, baseUrl: BASE, credentialEnv: {} });
+    const fresh = new SuperofficeClient({ accessToken: KEY_A, baseUrl: BASE, credentialEnv: {} });
     expect(fresh.redactor.redact('short-lived-key-7')).toBe('short-lived-key-7');
   });
 
@@ -126,10 +126,10 @@ describe('per-instance redaction', () => {
       vi.fn(async () => {
         throw new TypeError(`connection refused while sending ${key}`);
       }) as unknown as typeof fetch;
-    const a = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: failing(KEY_A), maxAttempts: 1 });
-    const b = createSuperofficeGateway({ apiKey: KEY_B, baseUrl: BASE, fetchImpl: failing(KEY_B), maxAttempts: 1 });
-    await a.callTool('get_item', { itemId: 'i1' }, { requestId: 'a' });
-    await b.callTool('get_item', { itemId: 'i1' }, { requestId: 'b' });
+    const a = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: failing(KEY_A), maxAttempts: 1 });
+    const b = createSuperofficeGateway({ accessToken: KEY_B, baseUrl: BASE, fetchImpl: failing(KEY_B), maxAttempts: 1 });
+    await a.callTool('get_sale', { saleId: '901' }, { requestId: 'a' });
+    await b.callTool('get_sale', { saleId: '901' }, { requestId: 'b' });
 
     const errors = auditLines(process.env.SUPEROFFICE_AUDIT_LOG).filter(line => line.action === 'error');
     expect(errors.map(line => line.requestId)).toEqual(['a', 'b']);
@@ -139,14 +139,14 @@ describe('per-instance redaction', () => {
   });
 
   it('redacts with the server client’s key on the MCP path', async () => {
-    const tool = SUPEROFFICE_TOOLS.find(t => t.name === 'superoffice_get_item')!;
+    const tool = SUPEROFFICE_TOOLS.find(t => t.name === 'superoffice_get_sale')!;
     const original = tool.handler;
     tool.handler = async () => {
       throw new Error('failed with test-api-key');
     };
     try {
       const { mcpClient } = await connect();
-      const result = await mcpClient.callTool({ name: 'superoffice_get_item', arguments: { itemId: 'i1' } });
+      const result = await mcpClient.callTool({ name: 'superoffice_get_sale', arguments: { saleId: '901' } });
       expect(texts(result).join(' ')).not.toContain('test-api-key');
     } finally {
       tool.handler = original;
@@ -157,7 +157,7 @@ describe('per-instance redaction', () => {
     setFlagsFromString('--expose-gc');
     const gc = runInNewContext('gc') as () => void;
     let gateway: ReturnType<typeof createSuperofficeGateway> | undefined = createSuperofficeGateway({
-      apiKey: fakeKey('collectable'),
+      accessToken: fakeKey('collectable'),
       baseUrl: BASE,
     });
     const ref = new WeakRef(gateway);
@@ -172,12 +172,46 @@ describe('per-instance redaction', () => {
 
 /** Sample input per tool, used to check each tool's declared upstream requests. */
 const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
-  get_item: { itemId: 'i1' },
-  get_invoice: { invoiceId: 'v1' },
-  create_item: { name: 'New item' },
-  create_items: { items: [{ name: 'New item' }] },
-  set_item_prices: { items: [{ itemId: 'i1', price: '149.00' }] },
+  whoami: {},
+  find_companies: { query: 'Blå', orgNr: '12345678', ownerAssociateId: 5, categoryId: '2', top: 10, skip: 10 },
+  get_company: { companyId: '11' },
+  company_overview: { companyId: 11 },
+  find_persons: { query: 'Hansen', email: 'a@', companyId: '11' },
+  get_person: { personId: '21' },
+  find_sales: { status: 'open', ownerAssociateId: '5', companyId: '11', stageId: '3', dateFrom: '2026-01-01', dateTo: '2026-12-31' },
+  get_sale: { saleId: '31', includeHistory: true },
+  pipeline_summary: { ownerAssociateId: '5' },
+  find_followups: { ownerAssociateId: '5', dateFrom: '2026-12-01', dateTo: '2026-12-07', completed: false },
+  get_followup: { appointmentId: '41' },
+  find_tickets: { status: 'active', companyId: '11' },
+  get_ticket: { ticketId: '51' },
+  find_projects: { query: 'Ny' },
+  get_project: { projectId: '61' },
+  list_users: {},
+  list_values: { list: 'Rating' },
+  create_company: { name: 'Nyt Firma ApS' },
+  create_companies: { items: [{ name: 'Nyt Firma ApS' }] },
+  update_company: { companyId: '11', phone: '+45 12 34 56 78' },
+  create_person: { companyId: '11', firstName: 'Ida', lastName: 'Holm' },
+  update_person: { personId: '21', title: 'Indkøber' },
+  move_person: { personId: '21', toCompanyId: '12' },
+  create_followup: { kind: 'meeting', title: 'Opfølgning', start: '2026-12-10T10:00', companyId: '11' },
+  create_followups: { items: [{ kind: 'task', title: 'Ring', start: '2026-12-10T09:00', companyId: '11' }] },
+  update_followup: { appointmentId: '41', completed: true },
+  delete_followup: { appointmentId: '41' },
+  create_sale: { companyId: '11', heading: 'Licenser', saleDate: '2027-01-31', amount: '125000.00' },
+  update_sale: { saleId: '31', stageId: '4' },
+  update_sales: { items: [{ saleId: '31', saleDate: '2027-02-28' }] },
+  set_sale_status: { saleId: '31', status: 'lost', reasonId: '2' },
+  create_project: { name: 'Udrulning' },
+  update_project: { projectId: '61', statusId: '2' },
+  create_ticket: { title: 'Fejl i levering', message: 'Kunden ringede.' },
+  update_ticket: { ticketId: '51', status: 'closed' },
+  add_ticket_message: { ticketId: '51', text: 'Tak, vi ser på det.', visibility: 'internal' },
 };
+
+/** What every request in the catalog test is answered with: enough for each tool to make all its requests. */
+const SAMPLE_ANSWER = { ok: true, Type: 'inDiary', Completed: 'NotStarted', Participants: [], TicketId: 51, EjMessageId: 71 };
 
 describe('tool catalog', () => {
   it('lists every registered tool, matching the gateway definitions', async () => {
@@ -230,14 +264,14 @@ describe('tool catalog', () => {
     for (const entry of superofficeToolCatalog) {
       const input = SAMPLE_INPUTS[entry.name];
       expect(input, `sample input for ${entry.name}`).toBeDefined();
-      const fetchImpl = vi.fn(async () => Response.json({ ok: true }));
-      const gw = createSuperofficeGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+      const fetchImpl = vi.fn(async () => Response.json(SAMPLE_ANSWER));
+      const gw = createSuperofficeGateway({ accessToken: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
       const result = await gw.callTool(entry.name, input!);
       expect(result.isError, texts(result).join(' ')).toBeUndefined();
 
       const declared = entry.upstream.map(op => ({
         method: op.method,
-        path: op.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(input![name] ?? ''))),
+        path: op.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(input![name] ?? (input!.items as Array<Record<string, unknown>> | undefined)?.[0]?.[name] ?? '71'))),
       }));
       const made = (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>).map(([url, init]) => ({
         method: init.method,

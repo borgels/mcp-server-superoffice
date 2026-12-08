@@ -9,7 +9,7 @@ async function main(): Promise<void> {
     getDefaultClient();
     validateStartupConfig();
   } catch (error) {
-    console.error(`Superoffice MCP server not started: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`SuperOffice MCP server not started: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   }
 

@@ -3,12 +3,19 @@ import { SuperofficeHttpError, describeUrl, parseRetryAfterMs, requestIdFrom, Se
 import { USER_AGENT } from '../version.js';
 
 export interface SuperofficeClientOptions {
-  /** API key. When omitted, read from SUPEROFFICE_API_KEY in `credentialEnv`. */
-  apiKey?: string;
-  /** API base URL. When omitted, read from SUPEROFFICE_BASE_URL in `credentialEnv`. */
+  /**
+   * OAuth access token of the signed-in SuperOffice user (sent as a Bearer token). When omitted, read from
+   * SUPEROFFICE_ACCESS_TOKEN in `credentialEnv`. SuperOffice access tokens last one hour; renewing them with the
+   * refresh token is the host's job (see README).
+   */
+  accessToken?: string;
+  /**
+   * The tenant's web API address, as the `webapi_url` claim of the id_token gives it
+   * (`https://<host>.superoffice.com/<tenant>/api`). When omitted, read from SUPEROFFICE_BASE_URL in `credentialEnv`.
+   */
   baseUrl?: string;
   /**
-   * Where omitted credentials (apiKey, baseUrl) are read from. Defaults to
+   * Where omitted credentials (accessToken, baseUrl) are read from. Defaults to
    * process.env for the standalone server. The gateway passes `{}`, so an
    * embedded instance only ever uses the credentials it was given.
    */
@@ -40,15 +47,31 @@ export type QueryValue = string | number | boolean | null | undefined;
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
-/** Header that carries the API key. Change it to match the upstream API; error text redaction follows it. */
-export const API_KEY_HEADER = 'X-API-Key';
+
+/** Header that carries the access token ("Authorization: Bearer ..."); error text redaction follows it. */
+export const API_KEY_HEADER = 'Authorization';
 
 /**
- * Hosts the API key may be sent to (exact host or any subdomain), e.g.
+ * Hosts the access token may be sent to (exact host or any subdomain), e.g.
  * ['api.vendor.com']. Empty: any https host. Loopback http is always allowed
  * for local mocks.
  */
-export const UPSTREAM_HOST_SUFFIXES: readonly string[] = [];
+export const UPSTREAM_HOST_SUFFIXES: readonly string[] = ['superoffice.com'];
+
+/**
+ * The writes this server sends, by method and path below the tenant's API address. Anything else is refused before a
+ * token is put in a header, so no tool can reach an administrative endpoint (users, roles, lists, field layouts).
+ */
+/** Query parameters SuperOffice requires even when empty (the Cc and Bcc of a reply that is sent). */
+const KEEP_EMPTY_QUERY = new Set(['cc', 'bcc']);
+
+export const ALLOWED_WRITES: ReadonlyArray<{ method: HttpMethod; path: RegExp }> = [
+  { method: 'POST', path: /^\/v1\/(Contact|Person|Sale|Appointment|Project|Ticket|TicketMessage)$/ },
+  { method: 'PUT', path: /^\/v1\/(Contact|Person|Sale|Appointment|Project|Ticket)\/\d+$/ },
+  { method: 'POST', path: /^\/v1\/Person\/\d+\/MoveTo\/\d+$/ },
+  { method: 'POST', path: /^\/v1\/TicketMessage\/\d+\/Send$/ },
+  { method: 'DELETE', path: /^\/v1\/Appointment\/\d+$/ },
+];
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_RESPONSE_BYTES_LIMIT = 100 * 1024 * 1024;
@@ -103,7 +126,8 @@ const TRANSIENT_NETWORK_CODES = new Set([
 export interface UpstreamClient {
   get<T>(path: string, query?: Record<string, QueryValue>): Promise<T>;
   post<T>(path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T>;
-  patch<T>(path: string, body?: unknown): Promise<T>;
+  put<T>(path: string, body?: unknown): Promise<T>;
+  delete<T>(path: string): Promise<T>;
 }
 
 /**
@@ -118,17 +142,18 @@ export function readOnlyClient(client: UpstreamClient, toolName: string): Upstre
   return {
     get: (path, query) => client.get(path, query),
     post: refuse('POST'),
-    patch: refuse('PATCH'),
+    put: refuse('PUT'),
+    delete: refuse('DELETE'),
   };
 }
 
 /**
- * Client for the upstream API. Authenticates with a single API key header.
+ * Client for the upstream API. Authenticates with a single access token header.
  *
  * Redirects are never followed, so the key cannot be forwarded to another
  * origin. Idempotent GETs are retried with backoff on throttling, gateway
  * errors and transient network failures; other methods are never retried.
- * A missing API key or base URL only fails when a request is made, so the
+ * A missing access token or base URL only fails when a request is made, so the
  * tool list can be read without credentials.
  *
  * Each client owns a SecretRedactor holding its own key and key header;
@@ -137,7 +162,7 @@ export function readOnlyClient(client: UpstreamClient, toolName: string): Upstre
  */
 export class SuperofficeClient implements UpstreamClient {
   readonly redactor: SecretRedactor;
-  private readonly apiKey?: string;
+  private readonly accessToken?: string;
   readonly baseUrl?: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
@@ -150,8 +175,8 @@ export class SuperofficeClient implements UpstreamClient {
 
   constructor(options: SuperofficeClientOptions = {}) {
     const credentialEnv = options.credentialEnv ?? process.env;
-    this.apiKey = options.apiKey ?? readEnvString('SUPEROFFICE_API_KEY', credentialEnv);
-    this.redactor = new SecretRedactor().addHeader(API_KEY_HEADER).addSecret(this.apiKey);
+    this.accessToken = options.accessToken ?? readEnvString('SUPEROFFICE_ACCESS_TOKEN', credentialEnv);
+    this.redactor = new SecretRedactor().addHeader(API_KEY_HEADER).addSecret(this.accessToken);
     const baseUrl = options.baseUrl ?? readEnvString('SUPEROFFICE_BASE_URL', credentialEnv);
     if (baseUrl !== undefined) {
       this.baseUrl = trimTrailingSlash(baseUrl);
@@ -187,8 +212,12 @@ export class SuperofficeClient implements UpstreamClient {
     return this.request<T>('POST', this.buildUrl(path, query), body);
   }
 
-  async patch<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PATCH', this.buildUrl(path), body);
+  async put<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('PUT', this.buildUrl(path), body);
+  }
+
+  async delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', this.buildUrl(path));
   }
 
   buildUrl(path: string, query?: Record<string, QueryValue>): string {
@@ -199,7 +228,7 @@ export class SuperofficeClient implements UpstreamClient {
     const url = new URL(`${this.baseUrl}${normalizedPath}`);
 
     for (const [key, value] of Object.entries(query ?? {})) {
-      if (value === undefined || value === null || value === '') {
+      if (value === undefined || value === null || (value === '' && !KEEP_EMPTY_QUERY.has(key))) {
         continue;
       }
       url.searchParams.set(key, String(value));
@@ -209,17 +238,26 @@ export class SuperofficeClient implements UpstreamClient {
   }
 
   private headers(): Record<string, string> {
-    if (!this.apiKey) {
-      throw new Error('Missing SUPEROFFICE_API_KEY. Set it in the MCP server environment.');
+    if (!this.accessToken) {
+      throw new Error('Missing SUPEROFFICE_ACCESS_TOKEN. Set it in the MCP server environment.');
     }
     return {
       Accept: 'application/json',
       'User-Agent': USER_AGENT,
-      [API_KEY_HEADER]: this.apiKey,
+      [API_KEY_HEADER]: `Bearer ${this.accessToken}`,
     };
   }
 
   private async request<T>(method: HttpMethod, url: string, body?: unknown): Promise<T> {
+    if (method !== 'GET') {
+      const base = new URL(`${this.baseUrl ?? ''}/`).pathname;
+      const full = new URL(url).pathname;
+      // Only a path under the configured base is held against the list; anything else is refused.
+      const pathname = full.startsWith(base) ? full.slice(base.length - 1) : '';
+      if (!pathname || !ALLOWED_WRITES.some(entry => entry.method === method && entry.path.test(pathname))) {
+        throw new Error(`Refused: ${method} to that SuperOffice path is not among the writes this server sends.`);
+      }
+    }
     const headers = this.headers();
     const init: RequestInit = { method, headers };
     if (body !== undefined) {
@@ -329,12 +367,12 @@ export class SuperofficeClient implements UpstreamClient {
   // Our own words with the method only: the address is configuration and is not quoted.
   private transportError(method: HttpMethod, _url: string, error: unknown): Error {
     if (isTimeoutError(error)) {
-      return new Error(this.redactor.redact(`Superoffice API request timed out after ${this.timeoutMs} ms (${method}).`));
+      return new Error(this.redactor.redact(`SuperOffice API request timed out after ${this.timeoutMs} ms (${method}).`));
     }
     // Only a system error code (ECONNREFUSED, ENOTFOUND, ...) from the cause, never its message.
     const code = (error instanceof Error ? (error.cause as { code?: unknown } | undefined)?.code : undefined) ?? undefined;
     const shown = typeof code === 'string' && SHOWN_NETWORK_CODES.has(code) ? ` (${code})` : '';
-    return new Error(this.redactor.redact(`Network error calling the Superoffice API (${method})${shown}.`), { cause: error });
+    return new Error(this.redactor.redact(`Network error calling the SuperOffice API (${method})${shown}.`), { cause: error });
   }
 }
 
@@ -392,7 +430,7 @@ function isRedirect(status: number): boolean {
 /** The redirect's Location is the vendor's text and is never quoted; only the status and our own request. */
 function redirectRefusedMessage(response: Response, method: HttpMethod, _url: string): string {
   return (
-    `Superoffice API responded with a redirect (HTTP ${response.status}) for ${method}; ` +
+    `SuperOffice API responded with a redirect (HTTP ${response.status}) for ${method}; ` +
     'redirects are not followed. Check SUPEROFFICE_BASE_URL.'
   );
 }
@@ -473,7 +511,7 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<u
   const declared = Number(response.headers.get('content-length') ?? 0);
   if (Number.isFinite(declared) && declared > maxBytes) {
     await discardBody(response);
-    throw new Error(`Superoffice API response of ${declared} bytes exceeds the ${maxBytes} byte limit (SUPEROFFICE_MAX_RESPONSE_BYTES).`);
+    throw new Error(`SuperOffice API response of ${declared} bytes exceeds the ${maxBytes} byte limit (SUPEROFFICE_MAX_RESPONSE_BYTES).`);
   }
   let read: { bytes: Uint8Array; exceeded: boolean };
   try {
@@ -484,11 +522,11 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<u
     if (isTimeoutError(error) || isTransientNetworkError(error)) {
       throw error;
     }
-    throw new Error('The Superoffice API response could not be read.');
+    throw new Error('The SuperOffice API response could not be read.');
   }
   const { bytes, exceeded } = read;
   if (exceeded) {
-    throw new Error(`Superoffice API response exceeds the ${maxBytes} byte limit (SUPEROFFICE_MAX_RESPONSE_BYTES).`);
+    throw new Error(`SuperOffice API response exceeds the ${maxBytes} byte limit (SUPEROFFICE_MAX_RESPONSE_BYTES).`);
   }
   const text = new TextDecoder().decode(bytes);
   if (!text) {
@@ -529,10 +567,15 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
     return;
   }
 
+  // The tenant's API address: one path segment naming the tenant, then /api (as the webapi_url claim gives it).
+  if (!allowCustomHost && !/^\/[A-Za-z0-9_-]{1,64}\/api$/.test(parsed.pathname)) {
+    throw new ConfigError('SUPEROFFICE_BASE_URL must be the tenant web API address: https://<host>.superoffice.com/<tenant>/api.');
+  }
+
   if (parsed.protocol !== 'https:') {
     throw new ConfigError(
       // The scheme is not quoted: it is part of a configuration value.
-      'Refusing to send the API key over a scheme other than https://. Use https:// (loopback http:// is allowed for local mocks).',
+      'Refusing to send the access token over a scheme other than https://. Use https:// (loopback http:// is allowed for local mocks).',
     );
   }
 
@@ -547,7 +590,7 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
 
   // The host is not quoted: it is a configuration value.
   throw new ConfigError(
-    `Refusing to send the API key to that host: SUPEROFFICE_BASE_URL must be on ${UPSTREAM_HOST_SUFFIXES.join(', ')}. ` +
+    `Refusing to send the access token to that host: SUPEROFFICE_BASE_URL must be on ${UPSTREAM_HOST_SUFFIXES.join(', ')}. ` +
       'Set SUPEROFFICE_ALLOW_CUSTOM_BASE_URL=true to allow another host.',
   );
 }

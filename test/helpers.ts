@@ -6,7 +6,7 @@ import { SuperofficeClient } from '../src/superoffice/client.js';
 import { createSuperofficeGateway } from '../src/gateway.js';
 import { createServer } from '../src/server.js';
 
-export const BASE = 'https://api.vendor.test/v1';
+export const BASE = 'https://sod.superoffice.com/Cust12345/api';
 
 export type Stub = { status?: number; body?: unknown; raw?: string };
 
@@ -32,7 +32,7 @@ export function stubFetch(routes: Record<string, Stub>) {
 }
 
 export function makeClient(fetchImpl: unknown) {
-  return new SuperofficeClient({ apiKey: 'test-api-key', baseUrl: BASE, fetchImpl: fetchImpl as typeof fetch });
+  return new SuperofficeClient({ accessToken: 'test-api-key', baseUrl: BASE, fetchImpl: fetchImpl as typeof fetch });
 }
 
 export async function connect(routes: Record<string, Stub> = {}) {
@@ -47,7 +47,7 @@ export async function connect(routes: Record<string, Stub> = {}) {
 export function gateway(routes: Record<string, Stub> = {}) {
   const fetchImpl = stubFetch(routes);
   const gw = createSuperofficeGateway({
-    apiKey: 'tttt-gggg-wwww-vvvv-1',
+    accessToken: 'tttt-gggg-wwww-vvvv-1',
     baseUrl: BASE,
     fetchImpl: fetchImpl as unknown as typeof fetch,
   });

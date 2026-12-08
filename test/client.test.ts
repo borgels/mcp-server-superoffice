@@ -11,7 +11,7 @@ afterEach(() => {
   process.env = { ...originalEnv };
 });
 
-const BASE = 'https://api.vendor.test/v1';
+const BASE = 'https://sod.superoffice.com/Cust12345/api';
 
 type Handler = (url: string, init?: RequestInit) => Response | unknown | Promise<Response | unknown>;
 
@@ -42,11 +42,11 @@ function headersOf(init?: RequestInit): Record<string, string> {
 const noSleep = vi.fn(async (_ms: number) => undefined);
 
 function makeClient(fetchImpl: typeof fetch, extra: Partial<ConstructorParameters<typeof SuperofficeClient>[0]> = {}) {
-  return new SuperofficeClient({ apiKey: 'k', baseUrl: BASE, fetchImpl, sleep: noSleep, ...extra });
+  return new SuperofficeClient({ accessToken: 'k', baseUrl: BASE, fetchImpl, sleep: noSleep, ...extra });
 }
 
 describe('SuperofficeClient', () => {
-  it('sends the API key and User-Agent headers and never follows redirects', async () => {
+  it('sends the access token and User-Agent headers and never follows redirects', async () => {
     let seenUrl = '';
     let seenInit: RequestInit | undefined;
     const fetchImpl = makeFetch((url, init) => {
@@ -55,39 +55,39 @@ describe('SuperofficeClient', () => {
       return { id: '1' };
     });
 
-    await new SuperofficeClient({ apiKey: 'secret-key', baseUrl: `${BASE}/`, fetchImpl }).get('/items/1', { q: 'x' });
+    await new SuperofficeClient({ accessToken: 'secret-key', baseUrl: `${BASE}/`, fetchImpl }).get('/items/1', { q: 'x' });
 
     expect(seenUrl).toBe(`${BASE}/items/1?q=x`);
-    expect(headersOf(seenInit)[API_KEY_HEADER]).toBe('secret-key');
+    expect(headersOf(seenInit)[API_KEY_HEADER]).toBe('Bearer secret-key');
     expect(headersOf(seenInit)['User-Agent']).toBe(USER_AGENT);
     expect(seenInit?.redirect).toBe('manual');
   });
 
   it('throws before sending anything when the API key or base URL is missing', async () => {
     const fetchImpl = makeFetch(() => ({}));
-    delete process.env.SUPEROFFICE_API_KEY;
+    delete process.env.SUPEROFFICE_ACCESS_TOKEN;
     delete process.env.SUPEROFFICE_BASE_URL;
 
-    await expect(new SuperofficeClient({ baseUrl: BASE, fetchImpl }).get('/x')).rejects.toThrow('SUPEROFFICE_API_KEY');
-    await expect(new SuperofficeClient({ apiKey: 'k', fetchImpl }).get('/x')).rejects.toThrow('SUPEROFFICE_BASE_URL');
+    await expect(new SuperofficeClient({ baseUrl: BASE, fetchImpl }).get('/x')).rejects.toThrow('SUPEROFFICE_ACCESS_TOKEN');
+    await expect(new SuperofficeClient({ accessToken: 'k', fetchImpl }).get('/x')).rejects.toThrow('SUPEROFFICE_BASE_URL');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('refuses unsafe base URLs without echoing credentials', () => {
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: 'http://api.vendor.test' })).toThrow('https://');
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: 'not a url' })).toThrow('not a valid URL');
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: 'http://127.0.0.1:8080/api' })).not.toThrow();
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: 'http://localhost:8080/api' })).not.toThrow();
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: 'http://[::1]:8080/api' })).not.toThrow();
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: 'http://sod.superoffice.com/Cust12345/api' })).toThrow('https://');
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: 'not a url' })).toThrow('not a valid URL');
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: 'http://127.0.0.1:8080/api' })).not.toThrow();
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: 'http://localhost:8080/api' })).not.toThrow();
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: 'http://[::1]:8080/api' })).not.toThrow();
 
     for (const baseUrl of [
-      'https://user:hunter2@api.vendor.test/v1',
-      'https://api.vendor.test/v1?x=1',
-      'https://api.vendor.test/v1#frag',
+      'https://user:hunter2@sod.superoffice.com/Cust12345/api',
+      'https://sod.superoffice.com/Cust12345/api?x=1',
+      'https://sod.superoffice.com/Cust12345/api#frag',
     ]) {
       let message = '';
       try {
-        new SuperofficeClient({ apiKey: 'k', baseUrl });
+        new SuperofficeClient({ accessToken: 'k', baseUrl });
       } catch (error) {
         message = (error as Error).message;
       }
@@ -98,23 +98,23 @@ describe('SuperofficeClient', () => {
 
   it('validates numeric environment variables and options instead of producing NaN', () => {
     process.env.SUPEROFFICE_TIMEOUT_MS = '30s';
-    expect(() => new SuperofficeClient({ apiKey: 'k' })).toThrow('SUPEROFFICE_TIMEOUT_MS');
+    expect(() => new SuperofficeClient({ accessToken: 'k' })).toThrow('SUPEROFFICE_TIMEOUT_MS');
     process.env.SUPEROFFICE_TIMEOUT_MS = '3000000000';
-    expect(() => new SuperofficeClient({ apiKey: 'k' })).toThrow('SUPEROFFICE_TIMEOUT_MS');
+    expect(() => new SuperofficeClient({ accessToken: 'k' })).toThrow('SUPEROFFICE_TIMEOUT_MS');
     delete process.env.SUPEROFFICE_TIMEOUT_MS;
     process.env.SUPEROFFICE_MAX_CONCURRENCY = 'many';
-    expect(() => new SuperofficeClient({ apiKey: 'k' })).toThrow('SUPEROFFICE_MAX_CONCURRENCY');
+    expect(() => new SuperofficeClient({ accessToken: 'k' })).toThrow('SUPEROFFICE_MAX_CONCURRENCY');
     delete process.env.SUPEROFFICE_MAX_CONCURRENCY;
     process.env.SUPEROFFICE_MAX_RESPONSE_BYTES = '10MB';
-    expect(() => new SuperofficeClient({ apiKey: 'k' })).toThrow('SUPEROFFICE_MAX_RESPONSE_BYTES');
+    expect(() => new SuperofficeClient({ accessToken: 'k' })).toThrow('SUPEROFFICE_MAX_RESPONSE_BYTES');
     delete process.env.SUPEROFFICE_MAX_RESPONSE_BYTES;
     process.env.SUPEROFFICE_ALLOW_CUSTOM_BASE_URL = 'perhaps';
-    expect(() => new SuperofficeClient({ apiKey: 'k', baseUrl: BASE })).toThrow('SUPEROFFICE_ALLOW_CUSTOM_BASE_URL');
+    expect(() => new SuperofficeClient({ accessToken: 'k', baseUrl: BASE })).toThrow('SUPEROFFICE_ALLOW_CUSTOM_BASE_URL');
 
-    expect(() => new SuperofficeClient({ apiKey: 'k', maxConcurrency: 0 })).toThrow('maxConcurrency');
-    expect(() => new SuperofficeClient({ apiKey: 'k', maxConcurrency: Number.NaN })).toThrow('maxConcurrency');
-    expect(() => new SuperofficeClient({ apiKey: 'k', timeoutMs: 2 ** 31 })).toThrow('timeoutMs');
-    expect(() => new SuperofficeClient({ apiKey: 'k', maxAttempts: 0 })).toThrow('maxAttempts');
+    expect(() => new SuperofficeClient({ accessToken: 'k', maxConcurrency: 0 })).toThrow('maxConcurrency');
+    expect(() => new SuperofficeClient({ accessToken: 'k', maxConcurrency: Number.NaN })).toThrow('maxConcurrency');
+    expect(() => new SuperofficeClient({ accessToken: 'k', timeoutMs: 2 ** 31 })).toThrow('timeoutMs');
+    expect(() => new SuperofficeClient({ accessToken: 'k', maxAttempts: 0 })).toThrow('maxAttempts');
   });
 });
 
@@ -126,7 +126,7 @@ describe('error handling', () => {
     expect(error).toBeInstanceOf(SuperofficeHttpError);
     expect((error as SuperofficeHttpError).status).toBe(401);
     expect((error as Error).message).toContain('HTTP 401');
-    expect((error as Error).message).toContain('SUPEROFFICE_API_KEY');
+    expect((error as Error).message).toContain('Renew the access');
     expect((error as Error).message).not.toContain('Unrecognized key');
     expect((error as Error).message).not.toContain('invalid_key');
   });
@@ -137,7 +137,7 @@ describe('error handling', () => {
     const error = (await makeClient(fetchImpl, { maxAttempts: 1 })
       .get('/x')
       .catch((e: unknown) => e)) as SuperofficeHttpError;
-    expect(error.message).toBe('Superoffice API request failed with HTTP 502');
+    expect(error.message).toBe('SuperOffice API request failed with HTTP 502');
   });
 
   it('reads at most 64 KB of an error body', async () => {
@@ -163,33 +163,33 @@ describe('error handling', () => {
   });
 
   it('redacts the configured API key wherever it appears, before truncating', async () => {
-    const apiKey = 'live-key-0123456789abcdef';
+    const accessToken = 'live-key-0123456789abcdef'; // gitleaks:allow
     const respond = (body: string, type = 'text/plain') =>
       new SuperofficeClient({
-        apiKey,
+        accessToken,
         baseUrl: BASE,
         fetchImpl: makeFetch(() => new Response(body, { status: 400, headers: { 'content-type': type } })),
       });
 
-    const echoed = (await respond(`proxy error: ${apiKey} and ${encodeURIComponent(apiKey)}`)
+    const echoed = (await respond(`proxy error: ${accessToken} and ${encodeURIComponent(accessToken)}`)
       .get('/x')
       .catch((e: unknown) => e)) as SuperofficeHttpError;
-    expect(echoed.message).not.toContain(apiKey);
+    expect(echoed.message).not.toContain(accessToken);
     expect(echoed.message).not.toContain('proxy error');
 
-    const boundary = (await respond(`${'x'.repeat(490)}${apiKey}`)
+    const boundary = (await respond(`${'x'.repeat(490)}${accessToken}`)
       .get('/x')
       .catch((e: unknown) => e)) as SuperofficeHttpError;
-    expect(boundary.message).not.toContain(apiKey.slice(0, 6));
+    expect(boundary.message).not.toContain(accessToken.slice(0, 6));
 
-    const nested = (await respond(JSON.stringify({ message: 'bad', nested: { echo: apiKey } }), 'application/json')
+    const nested = (await respond(JSON.stringify({ message: 'bad', nested: { echo: accessToken } }), 'application/json')
       .get('/x')
       .catch((e: unknown) => e)) as SuperofficeHttpError;
-    expect(JSON.stringify(nested)).not.toContain(apiKey);
+    expect(JSON.stringify(nested)).not.toContain(accessToken);
 
     expect(redactSecrets('X-API-KEY: abc123')).not.toContain('abc123');
     expect(redactSecrets('Authorization: Bearer abc123')).not.toContain('abc123');
-    expect(redactSecrets('SUPEROFFICE_API_KEY=abc123')).not.toContain('abc123');
+    expect(redactSecrets('SUPEROFFICE_ACCESS_TOKEN=abc123')).not.toContain('abc123');
   });
 
   it('redacts the configured key header by name', () => {
@@ -243,7 +243,7 @@ describe('error handling', () => {
     const message = await makeClient(fetchImpl, { maxAttempts: 1 })
       .get('/x')
       .catch((e: Error) => e.message);
-    expect(message).toMatch(/Network error calling the Superoffice API \(GET\) \(ENOTFOUND\)\./);
+    expect(message).toMatch(/Network error calling the SuperOffice API \(GET\) \(ENOTFOUND\)\./);
     expect(message).not.toMatch(/odd|getaddrinfo/);
   });
 
@@ -285,7 +285,7 @@ describe('redirects', () => {
     expect(message).toContain('SUPEROFFICE_BASE_URL');
     // The Location is the vendor's text: never quoted.
     expect(message).not.toContain('other.vendor.test');
-    await expect(makeClient(fetchImpl).post('/items', {})).rejects.toThrow(/redirect/);
+    await expect(makeClient(fetchImpl).post('/v1/Contact', {})).rejects.toThrow(/redirect/);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(fetchImpl.mock.calls.every(([url]) => !String(url).includes('other.vendor.test'))).toBe(true);
   });
@@ -345,17 +345,17 @@ describe('retries and concurrency', () => {
     expect(permanent).toHaveBeenCalledTimes(1);
   });
 
-  it('never retries POST or PATCH', async () => {
+  it('never retries POST or PUT', async () => {
     const fetchImpl = makeFetch(() => jsonResponse({}, 503));
     const client = makeClient(fetchImpl);
-    await expect(client.post('/x', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
-    await expect(client.patch('/x', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
+    await expect(client.post('/v1/Contact', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
+    await expect(client.put('/v1/Contact/1', {})).rejects.toBeInstanceOf(SuperofficeHttpError);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
 
     const failing = makeFetch(() => {
       throw new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) });
     });
-    await expect(makeClient(failing).post('/x', {})).rejects.toThrow('Network error');
+    await expect(makeClient(failing).post('/v1/Contact', {})).rejects.toThrow('Network error');
     expect(failing).toHaveBeenCalledTimes(1);
   });
 
@@ -406,26 +406,26 @@ describe('against a local upstream (real sockets)', () => {
   async function startUpstream(handler: Parameters<typeof createHttpServer>[1]): Promise<string> {
     upstream = createHttpServer(handler);
     await new Promise<void>(resolve => upstream?.listen(0, '127.0.0.1', resolve));
-    return `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`;
+    return `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/Cust1/api`;
   }
 
   it('sends the key, refuses a redirect and does not contact the redirect target', async () => {
     const seen: Array<{ url?: string; key?: string }> = [];
     const base = await startUpstream((req, res) => {
       seen.push({ url: req.url, key: req.headers[API_KEY_HEADER.toLowerCase()] as string | undefined });
-      if (req.url === '/v1/items/1') {
+      if (req.url === '/Cust1/api/items/1') {
         res.writeHead(200, { 'content-type': 'application/json' }).end('{"id":"1"}');
         return;
       }
       res.writeHead(302, { location: `${base}/items/1` }).end();
     });
-    const client = new SuperofficeClient({ apiKey: 'local-key-123456', baseUrl: base });
+    const client = new SuperofficeClient({ accessToken: 'local-key-123456', baseUrl: base });
 
     await expect(client.get('/items/1')).resolves.toEqual({ id: '1' });
     await expect(client.get('/moved')).rejects.toThrow('redirects are not followed');
     expect(seen).toEqual([
-      { url: '/v1/items/1', key: 'local-key-123456' },
-      { url: '/v1/moved', key: 'local-key-123456' },
+      { url: '/Cust1/api/items/1', key: 'Bearer local-key-123456' },
+      { url: '/Cust1/api/moved', key: 'Bearer local-key-123456' },
     ]);
   });
 
@@ -433,7 +433,7 @@ describe('against a local upstream (real sockets)', () => {
     const base = await startUpstream(() => {
       // never answers
     });
-    const client = new SuperofficeClient({ apiKey: 'k', baseUrl: base, timeoutMs: 100, maxAttempts: 1 });
+    const client = new SuperofficeClient({ accessToken: 'k', baseUrl: base, timeoutMs: 100, maxAttempts: 1 });
     await expect(client.get('/slow')).rejects.toThrow(/timed out after 100 ms/);
     upstream?.closeAllConnections();
   });

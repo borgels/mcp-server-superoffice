@@ -36,7 +36,7 @@ export function auditErrorSummary(
   if (error instanceof SuperofficeHttpError) {
     return {
       httpStatus: error.status,
-      message: `Superoffice API request failed with HTTP ${error.status}`,
+      message: `SuperOffice API request failed with HTTP ${error.status}`,
     };
   }
   const message = formatUnknownError(error, redactor);
@@ -140,10 +140,24 @@ function errorFields(summary: ReturnType<typeof auditErrorSummary>) {
 }
 
 /** Identifier fields logged in clear text: they are opaque ids, not secrets. Extend per tool. */
-const ID_FIELDS = ['itemId'] as const;
+const ID_FIELDS = [
+  'companyId',
+  'personId',
+  'saleId',
+  'appointmentId',
+  'projectId',
+  'ticketId',
+  'toCompanyId',
+  'ownerAssociateId',
+  'stageId',
+  'status',
+  'kind',
+  'visibility',
+  'list',
+] as const;
 
 /** Free-text fields are hashed so user-written text does not land in the log. */
-const FREE_TEXT_FIELDS = ['name', 'query'] as const;
+const FREE_TEXT_FIELDS = ['name', 'query', 'title', 'heading', 'text', 'message', 'email', 'orgNr'] as const;
 
 /** Write payload objects: only their field names are logged. */
 const PAYLOAD_FIELDS = ['body', 'patch'] as const;

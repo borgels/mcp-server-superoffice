@@ -1,27 +1,72 @@
 # mcp-server-superoffice
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for the Superoffice API. It lets an MCP client (Claude or any other MCP-capable assistant) read data from the Superoffice API and, when enabled, write to it.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for [SuperOffice CRM Online](https://www.superoffice.com). It lets an MCP client (Claude or any other MCP-capable assistant) work with a SuperOffice tenant through its REST API: find and read companies, persons, sales, follow-ups, projects and requests, and, when enabled, create and change them.
 
-> This is an independent, unofficial project. It is not developed, endorsed or supported by &lt;Vendor&gt;.
+> This is an independent, unofficial project. It is not developed, endorsed or supported by SuperOffice.
 
 - Read-only by default; writes are opt-in per instance.
-- One set of upstream credentials per server instance; the server does no per-user authorization itself (see [Security model](#security-model)).
+- Calls go as the signed-in SuperOffice user whose access token the server holds, so SuperOffice's own rights for that user apply.
 - Two transports: stdio for local clients, stateless streamable HTTP for containers and gateways.
 - Embeddable: the `./gateway` export exposes the same tools, validation, policy and audit to a host application.
 
 ## Tools
 
+Reads (17):
+
 | Tool | Purpose |
 |---|---|
-| `superoffice_get_item` | Fetch one item by id. |
-| `superoffice_get_invoice` | Fetch one invoice by id, in a fixed form (dates ISO 8601, total as a decimal string with the currency). |
-| `superoffice_create_item` *(write)* | Create an item. |
-| `superoffice_create_items` *(write, batch)* | Create up to 200 items in one call, one request per row. |
-| `superoffice_set_item_prices` *(write, batch)* | Set the price of up to 200 items in one call, through the API's batch endpoint. |
+| `superoffice_whoami` | The signed-in user: associate id, name, role and tenant (fixed form). |
+| `superoffice_find_companies` | Find companies by name, organisation number, category or owner. |
+| `superoffice_get_company` | One company in a fixed form: name, numbers, category, owner, phones, emails, address. |
+| `superoffice_company_overview` | A company with its persons, sales, follow-ups, requests and recent activities in one call. |
+| `superoffice_find_persons` | Find persons by name, email or company. |
+| `superoffice_get_person` | One person in a fixed form, with the company and whether the person has left. |
+| `superoffice_find_sales` | Find sales by status, owner, company, stage or closing period. |
+| `superoffice_get_sale` | One sale, optionally with its history of stages and amounts. |
+| `superoffice_pipeline_summary` | The open pipeline summed by stage and owner, total and weighted (fixed form). |
+| `superoffice_find_followups` | Find meetings and tasks by owner, company, sale, period and whether they are done. |
+| `superoffice_get_followup` | One meeting or task. |
+| `superoffice_find_tickets` | Find requests (Service tickets) by title, status, company or person. |
+| `superoffice_get_ticket` | One request with its messages. |
+| `superoffice_find_projects` | Find projects by name. |
+| `superoffice_get_project` | One project. |
+| `superoffice_list_users` | The users (associates) of the tenant, to find an owner's associate id. |
+| `superoffice_list_values` | The values of a named list (stages, categories, reasons, currencies, ...). |
+
+Changes (20, off unless writes are enabled):
+
+| Tool | Purpose |
+|---|---|
+| `superoffice_create_company`, `superoffice_update_company` | Create or change a company. |
+| `superoffice_create_companies` *(batch)* | Create up to 200 companies, one request per row. |
+| `superoffice_create_person`, `superoffice_update_person` | Create or change a person. |
+| `superoffice_move_person` | Move a person to another company. |
+| `superoffice_create_followup`, `superoffice_update_followup` | Create or change a meeting or task, linked to a company, person, sale or project. |
+| `superoffice_create_followups` *(batch)* | Create up to 200 meetings or tasks. |
+| `superoffice_delete_followup` | Delete a planned meeting or task that is not done, does not repeat and has no other participants or bookings (checked right before the delete). |
+| `superoffice_create_sale`, `superoffice_update_sale` | Create or change a sale: amount, closing date, stage, probability, owner. |
+| `superoffice_update_sales` *(batch)* | Change up to 200 sales, read and written one by one. |
+| `superoffice_set_sale_status` | Mark a sale sold, lost, stalled or open again, with the reason. |
+| `superoffice_create_project`, `superoffice_update_project` | Create or change a project. |
+| `superoffice_create_ticket`, `superoffice_update_ticket` | Create a request with its first text; close or reopen it, change its category, priority or owner. |
+| `superoffice_add_ticket_message` | Add an internal note to a request, or a reply that SuperOffice sends to the customer of the request: the request's contact person, or the address it came from, read from SuperOffice and never taken from the input. A send without a clear answer is reported as possibly sent. |
+
+The client sends only the writes on a fixed list (`ALLOWED_WRITES` in `src/superoffice/client.ts`): nothing reaches users, roles, lists, field layouts, settings or merges, and no company, person, sale, project or request is deleted.
+
+## Access token and tenant address
+
+SuperOffice CRM Online uses OAuth 2.0 / OpenID Connect (authorization code flow) for an application registered at the [SuperOffice developer portal](https://docs.superoffice.com/en/developer-portal/). The server does not run the sign-in itself; it takes the result:
+
+- `SUPEROFFICE_ACCESS_TOKEN`: the user's access token, sent as `Authorization: Bearer`. It lasts one hour. A host that embeds the server renews it with the refresh token and creates a new gateway with the new token; the standalone server must be restarted with a new token.
+- `SUPEROFFICE_BASE_URL`: the tenant's web API address, as the `webapi_url` claim of the id token gives it, for example `https://online.superoffice.com/Cust12345/api` (`sod` for the development environment, `stage` for stage). It must be an address on `superoffice.com` that ends in `/{tenant}/api`.
+
+The token is sent only to that address, and redirects are never followed.
+
+Verified against the published REST and archive reference only; check in a development tenant before relying on it: the archive column names used by the list tools, the filter operators, and that the sale stage is the `Rating` list in the tenant.
 
 ## Quick start
 
-Requires Node.js 22 or later and an API key for the Superoffice API.
+Requires Node.js 22 or later, a SuperOffice access token and the tenant's web API address (see above).
 
 ```bash
 npx mcp-server-superoffice
@@ -40,7 +85,7 @@ Claude Code:
 
 ```bash
 claude mcp add superoffice \
-  --env SUPEROFFICE_API_KEY=<key> --env SUPEROFFICE_BASE_URL=<base url> \
+  --env SUPEROFFICE_ACCESS_TOKEN=<token> --env SUPEROFFICE_BASE_URL=<webapi_url> \
   -- npx -y mcp-server-superoffice
 ```
 
@@ -53,8 +98,8 @@ Claude Desktop (`claude_desktop_config.json`), or any client that launches stdio
       "command": "npx",
       "args": ["-y", "mcp-server-superoffice"],
       "env": {
-        "SUPEROFFICE_API_KEY": "<key>",
-        "SUPEROFFICE_BASE_URL": "<base url>"
+        "SUPEROFFICE_ACCESS_TOKEN": "<token>",
+        "SUPEROFFICE_BASE_URL": "<webapi_url>"
       }
     }
   }
@@ -68,8 +113,8 @@ Images are published to `ghcr.io/borgels/mcp-server-superoffice`: `latest` and t
 ```bash
 TOKEN=$(openssl rand -hex 32); echo "$TOKEN"
 docker run -d --name superoffice-mcp -p 127.0.0.1:3000:3000 \
-  -e SUPEROFFICE_API_KEY=<key> \
-  -e SUPEROFFICE_BASE_URL=<base url> \
+  -e SUPEROFFICE_ACCESS_TOKEN=<token> \
+  -e SUPEROFFICE_BASE_URL=<webapi_url> \
   -e MCP_HTTP_TOKEN="$TOKEN" \
   ghcr.io/borgels/mcp-server-superoffice:latest
 
@@ -89,9 +134,9 @@ Configuration is read from the environment (see `.env.example`). Invalid numbers
 
 | Variable | Default | Description |
 |---|---|---|
-| `SUPEROFFICE_API_KEY` | – | **Required.** API key. |
-| `SUPEROFFICE_BASE_URL` | – | **Required.** Base URL of the API. Must be `https` (loopback `http` is allowed for local mocks). |
-| `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL outside the hosts the server expects, when such a list is configured. |
+| `SUPEROFFICE_ACCESS_TOKEN` | – | **Required.** The user's OAuth access token. |
+| `SUPEROFFICE_BASE_URL` | – | **Required.** The tenant's web API address (`webapi_url`). Must be `https` on `superoffice.com` (loopback `http` is allowed for local mocks). |
+| `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL outside `superoffice.com` (an on-site installation). |
 | `SUPEROFFICE_TIMEOUT_MS` | `30000` | Timeout per request attempt. |
 | `SUPEROFFICE_MAX_CONCURRENCY` | `4` | Maximum concurrent upstream requests. |
 | `SUPEROFFICE_MAX_RESPONSE_BYTES` | `10485760` | Largest response body read (at most 100 MB). |
@@ -125,19 +170,19 @@ A host application can run the tools in-process instead of over MCP:
 ```ts
 import { createSuperofficeGateway, superofficeToolCatalog } from 'mcp-server-superoffice/gateway';
 
-const gateway = createSuperofficeGateway({ apiKey: tenant.apiKey, baseUrl: tenant.baseUrl });
-const result = await gateway.callTool('get_item', { itemId: 'i1' }, { caller: 'user@superoffice.test' });
+const gateway = createSuperofficeGateway({ accessToken: tenant.accessToken, baseUrl: tenant.baseUrl });
+const result = await gateway.callTool('find_sales', { status: 'open', top: 20 }, { caller: 'user@example.test' });
 ```
 
-- **Explicit credentials.** `apiKey` and `baseUrl` are required; a missing value throws when the gateway is created. A gateway never reads `SUPEROFFICE_API_KEY` or `SUPEROFFICE_BASE_URL` from the environment, so one tenant cannot silently fall back to the process's credentials. The stdio and HTTP transports still read them from the environment.
+- **Explicit credentials.** `accessToken` and `baseUrl` are required; a missing value throws when the gateway is created. A gateway never reads `SUPEROFFICE_ACCESS_TOKEN` or `SUPEROFFICE_BASE_URL` from the environment, so one tenant cannot silently fall back to the process's credentials. The stdio and HTTP transports still read them from the environment.
 - **Several tenants in one process.** Create one gateway per set of credentials. Each instance redacts error text, tool results and audit records with its own key only; no secret is kept in a process-wide registry, and a dropped instance releases its key.
 - **Instance policy from the host.** Pass `policy` to `createSuperofficeGateway`: `enableWrites` (default false), `disabledTools` (must name known tools) and `audit`, a function that receives each audit record instead of `SUPEROFFICE_AUDIT_LOG` (without it the instance writes no audit; a write tool does not run if the sink throws on its start record). An instance with `policy` reads none of `SUPEROFFICE_ENABLE_WRITES`, `SUPEROFFICE_DISABLED_TOOLS`, `SUPEROFFICE_AUDIT_LOG` or `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL`, so tenants in one process can have different settings. Without `policy` the instance uses the environment, like the MCP server. Each call runs in a scope of its own, so a call made from inside another instance's call never inherits its policy, sink or redactor, and every audit record is redacted as a whole with the instance's own key before the sink sees it. The limits (`SUPEROFFICE_TIMEOUT_MS`, ...) are still read from the environment and apply to every gateway in the process. Per-user and per-tenant authorization is the host's job.
 - **Result format.** A successful `callTool` result has `structuredContent` and one text block: a short summary, a blank line, and the same data as compact JSON, as the MCP specification recommends (many clients read only the text). The JSON is built from the redacted result, so it holds exactly `structuredContent`. An error result has only its text (a batch in which every row failed also keeps its outcome per row in `structuredContent`), and, when the upstream API answered with an HTTP error, `failure: { httpStatus, requestId? }`: the status, and the vendor's request id from a response header (`REQUEST_ID_HEADERS` in `src/errors.ts`) only when it is a hex id of 8 to 64 characters (one run of hex digits, or groups of four or more joined by single hyphens, as in a UUID) and does not hold the shape of a personal number. A host can count failures from it without reading their text. Never the response body, the vendor's error code or message.
 - **Answers in a fixed form.** A tool that declares an output form (`outputSchema` in the catalog and on `gateway.tools`, JSON Schema with an object root) returns its data as `structuredContent` in exactly that form: amounts as decimal strings with exactly two decimals and an ISO 4217 currency code (or integers in minor units, named so, also for a currency with 0 or 3 decimals), dates as ISO 8601, a value the vendor did not give as `null`. A host can list the form to its clients and check each answer against it. Over MCP the server checks the answer itself before it sends `structuredContent`; one that does not fit is never refused, it goes on as text only behind a note that the call succeeded, marked as an error for the protocol only (a client with the form refuses a successful answer without `structuredContent`). A tool without a form passes the vendor's data on as before.
-- **Act as a person.** A host that has verified the person a call is made for passes `actAs: { email, name? }` in the call context (`src/act-as.ts`). A handler reads it with `currentActAs()` and makes the call's changes as the person's own user in the system, found by that email (a header or a user field, as the vendor documents it). When the person has no single active user there, or the key may not act for others, the handler throws `ActAsRefusedError` and the result is an error with `actAsRefused` (`no_user`, `not_permitted`) and a fixed text: a change is never made as the key's own user instead. A malformed `actAs` refuses the call (`invalid`) before anything is sent. Whether a read also goes as the person is decided per server and written in its README. The server adds the email to no audit record, text or field of its own; data the system returns is passed on as it is. Only an absent `actAs` means no person (`null` is refused). Without `actAs` every call runs as the key's own user. The superoffice API has no users, so the superoffice tools only carry the context; see a server with users (for superoffice Zammad's `From` header) for a full implementation.
+- **Act as a person.** A host that has verified the person a call is made for passes `actAs: { email, name? }` in the call context (`src/act-as.ts`). A handler reads it with `currentActAs()` and makes the call's changes as the person's own user in the system, found by that email (a header or a user field, as the vendor documents it). When the person has no single active user there, or the key may not act for others, the handler throws `ActAsRefusedError` and the result is an error with `actAsRefused` (`no_user`, `not_permitted`) and a fixed text: a change is never made as the key's own user instead. A malformed `actAs` refuses the call (`invalid`) before anything is sent. Whether a read also goes as the person is decided per server and written in its README. The server adds the email to no audit record, text or field of its own; data the system returns is passed on as it is. Only an absent `actAs` means no person (`null` is refused). Without `actAs` every call runs as the key's own user. The SuperOffice tools do not act as another person yet: every call goes as the user whose token the server holds, which is the person the token was issued to when a host signs each person in.
 - **Changes in batch.** A batch tool changes many independent rows in one call (`src/batch.ts`): its input is `items`, 1 to 200 rows (`MAX_BATCH_ITEMS`; a tool may set a lower limit for its API, never a higher one). Every row is checked before anything is sent (its schema, then the tool's own check, such as two rows for the same record); one bad row and nothing is sent, and the error names the row (`items[3].price`). Where the API has a batch endpoint the rows go through it, split into the vendor's own chunk size; otherwise each row is its own request, at most 4 at a time (`BATCH_CONCURRENCY`). After a 401, 403 or 429 the rows not yet sent are not sent. The answer's `structuredContent` has `total`, `ok`, `failed`, `unknown` and `items`, one outcome per row by its `index`: `ok`, `failed` (certainly not carried out, with the reason: never sent, or its write request itself was refused with a 4xx other than 408) or `unknown` (a timeout, a 3xx, a 408 or a 5xx on the write, or any error from a request after the write: it may have been carried out, so check it before repeating it). A server marks the one request that writes a row with `rowWrite`; an error from any other request leaves the row `unknown`. The person to act as is resolved once, before the rows are sent. A result withheld by the key check says that the rows may have been carried out. The text says first what happened to the rows; it says that the call changed nothing only when every row failed, and only then is the result an error. The catalog marks a batch tool with `batch: { itemsField: 'items', maxItems, itemLogFields }`: `itemLogFields` names the fields of a row a host may log (ids, numbers, amounts; never free text), so a host can write one log line per row before it calls the tool and one outcome per row after it. For the host's permission check a batch is one call to one tool.
 - **Tool catalog.** `superofficeToolCatalog` is a frozen list of every tool: `name` (without the `superoffice_` prefix), `title`, `description`, `riskLevel` (`read`, `write` or `destructive`), `enabledByDefault`, `inputSchema` (JSON Schema), `outputSchema` (JSON Schema, only on a tool with a fixed answer form), `batch` (only on a batch tool, see above), `functions` (the business functions it carries out, see below), `broad` (true when a tool can read more than its name says, so a host gives it only to roles that may read everything) and `upstream`, the API requests the tool may make (`access`, `method` and path template). It is generated from the same tool table as the MCP server, so it cannot drift from the registered tools. `superofficeGatewayTools` holds the same definitions without `upstream` and `broad`; `gateway.tools` lists those enabled on the instance.
-- **Business functions.** Every tool says which business functions it carries out against the vendor's API: `functions` on the tool definition, in the catalog and on `gateway.tools`, with ids from the shared, versioned list in `src/functions.ts` (`supplier.create`, `supplier.bank_details`, `payment.approve`, `payment.execute`, `payment.refund`, `payment.register`, `ledger.post`, `invoice.issue`, `credit_note.issue`, `payroll.change`, `user.create`, `user.assign_role`, `user.grant_admin`). A host uses them to warn about segregation of duties, for superoffice that one person can both create a supplier and pay it. A read tool has `functions: []`. A write tool that carries out none of them also has `[]`, with a comment saying so (all the superoffice tools do). A tool that does two names both: one that creates a supplier together with its bank details has `['supplier.create', 'supplier.bank_details']`, and one that sends an invoice and posts it has `['invoice.issue', 'ledger.post']`. An id never changes meaning: a changed function gets a new id and the old one is marked `deprecated`; the list only grows, and each change raises `FUNCTIONS_VERSION`. `superofficeServerInfo` says which version of the list the tools are labelled against (`functionsVersion`) and, when it is known, the vendor's API version (`vendorApi`, null for the Superoffice API), so a host can see when either changes. The conformance test runs `functionLabelProblems` on the catalog: a tool without `functions`, an unknown or deprecated id, or a function on a read tool fails it.
+- **Business functions.** Every tool says which business functions it carries out against the vendor's API: `functions` on the tool definition, in the catalog and on `gateway.tools`, with ids from the shared, versioned list in `src/functions.ts` (`supplier.create`, `supplier.bank_details`, `payment.approve`, `payment.execute`, `payment.refund`, `payment.register`, `ledger.post`, `invoice.issue`, `credit_note.issue`, `payroll.change`, `user.create`, `user.assign_role`, `user.grant_admin`). A host uses them to warn about segregation of duties, for example that one person can both create a supplier and pay it. A read tool has `functions: []`. A write tool that carries out none of them also has `[]`, with a comment saying so (all the SuperOffice tools do). A tool that does two names both: one that creates a supplier together with its bank details has `['supplier.create', 'supplier.bank_details']`, and one that sends an invoice and posts it has `['invoice.issue', 'ledger.post']`. An id never changes meaning: a changed function gets a new id and the old one is marked `deprecated`; the list only grows, and each change raises `FUNCTIONS_VERSION`. `superofficeServerInfo` says which version of the list the tools are labelled against (`functionsVersion`) and, when it is known, the vendor's API version (`vendorApi`, null for the SuperOffice API), so a host can see when either changes. The conformance test runs `functionLabelProblems` on the catalog: a tool without `functions`, an unknown or deprecated id, or a function on a read tool fails it.
 
 ## Threat model
 
@@ -202,7 +247,7 @@ on as the API returned them.
 
 ## Security model
 
-- **One shared identity.** Every caller acts with the rights of the configured API key. Give it the least rights that work and rotate it regularly.
+- **One identity per instance.** Every caller acts with the SuperOffice rights of the user whose token the instance holds.
 - **Per-user authorization belongs in front of the server.** The server checks a single bearer token and does not know the end user. For multi-user use, run it behind an identity-aware gateway that decides which users may call which tools, holds the bearer token, and is the only network path to the server. Hosts can also embed the tools through the `./gateway` module export and pass the caller identity into the audit log.
 - **Tool access is not data access.** A gateway controls who may call which tool; every permitted caller still sees everything the API key can see. To separate data, run several instances with different keys.
 - **Writes are off by default.** Write tools are annotated as destructive so clients can ask for confirmation. Read-only tools get a client that refuses non-GET requests. When `SUPEROFFICE_AUDIT_LOG` is set, a write tool does not run unless its start record is written; without it there is no audit record.
@@ -250,7 +295,7 @@ The code is source-available under the [Functional Source License, Version 1.1, 
 In plain words:
 
 - **Allowed:** reading the code, running it, changing it, using it inside your own organisation (also commercially), using it for non-commercial education and research, and contributing changes back.
-- **Not allowed:** making it, or something built from it, available to others as a commercial product or service that competes with it, for superoffice a hosted service with the same functionality.
+- **Not allowed:** making it, or something built from it, available to others as a commercial product or service that competes with it, for example a hosted service with the same functionality.
 - **Becomes Apache-2.0:** each version is also licensed under the Apache License 2.0 from two years after it is released.
 
 The terms in [LICENSE](LICENSE) are what apply; this summary does not replace them.

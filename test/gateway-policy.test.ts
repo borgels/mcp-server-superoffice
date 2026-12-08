@@ -22,12 +22,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const KEY = `tenant-${'x'.repeat(12)}`;
+const KEY = `qwzvyk-${'x'.repeat(12)}`;
 
 function routes() {
   return stubFetch({
-    [`GET ${BASE}/items/i1`]: { body: { id: 'i1' } },
-    [`POST ${BASE}/items`]: { body: { id: 'new' } },
+    [`GET ${BASE}/v1/Sale/901`]: { body: { id: 'i1' } },
+    [`POST ${BASE}/v1/Contact`]: { body: { id: 'new' } },
   });
 }
 
@@ -54,16 +54,16 @@ async function envReads(work: () => Promise<void>): Promise<Set<string>> {
 describe('instance policy from the host', () => {
   it('reads no policy or audit variable from the environment', async () => {
     process.env.SUPEROFFICE_ENABLE_WRITES = 'true';
-    process.env.SUPEROFFICE_DISABLED_TOOLS = 'get_item';
+    process.env.SUPEROFFICE_DISABLED_TOOLS = 'get_sale';
     process.env.SUPEROFFICE_AUDIT_LOG = join(dir, 'audit.jsonl');
     process.env.SUPEROFFICE_ALLOW_CUSTOM_BASE_URL = 'true';
 
     const reads = await envReads(async () => {
-      const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch, policy: {} });
-      expect(gw.tools.map(tool => tool.name)).toContain('get_item');
-      const read = await gw.callTool('get_item', { itemId: 'i1' });
+      const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch, policy: {} });
+      expect(gw.tools.map(tool => tool.name)).toContain('get_sale');
+      const read = await gw.callTool('get_sale', { saleId: '901' });
       expect(read.isError).toBeUndefined();
-      const write = await gw.callTool('create_item', { name: 'n' });
+      const write = await gw.callTool('create_company', { name: 'n' });
       expect(write.isError).toBe(true);
       expect(texts(write).join(' ')).toMatch(/host has not enabled writes/);
     });
@@ -76,15 +76,15 @@ describe('instance policy from the host', () => {
 
   it('keeps two instances in one process apart', async () => {
     const fetchImpl = routes() as unknown as typeof fetch;
-    const a = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl, policy: { disabledTools: ['get_item'] } });
-    const b = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl, policy: { enableWrites: true } });
+    const a = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl, policy: { disabledTools: ['get_sale'] } });
+    const b = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl, policy: { enableWrites: true } });
 
-    expect(a.tools.map(tool => tool.name)).not.toContain('get_item');
-    expect(b.tools.map(tool => tool.name)).toContain('get_item');
+    expect(a.tools.map(tool => tool.name)).not.toContain('get_sale');
+    expect(b.tools.map(tool => tool.name)).toContain('get_sale');
 
     const [denied, allowed] = await Promise.all([
-      a.callTool('get_item', { itemId: 'i1' }),
-      b.callTool('create_item', { name: 'n' }),
+      a.callTool('get_sale', { saleId: '901' }),
+      b.callTool('create_company', { name: 'n' }),
     ]);
     expect(denied.isError).toBe(true);
     expect(texts(denied).join(' ')).toMatch(/disabled on this instance/);
@@ -94,12 +94,12 @@ describe('instance policy from the host', () => {
   it('sends audit records to the host and refuses a write whose start record is refused', async () => {
     const records: Array<Record<string, unknown>> = [];
     const gw = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       fetchImpl: routes() as unknown as typeof fetch,
       policy: { enableWrites: true, audit: record => void records.push({ ...record }) },
     });
-    await gw.callTool('get_item', { itemId: 'i1' }, { requestId: 'r1', caller: 'person-1' });
+    await gw.callTool('get_sale', { saleId: '901' }, { requestId: 'r1', caller: 'person-1' });
     expect(records.map(r => [r.requestId, r.action, r.caller])).toEqual([
       ['r1', 'start', 'person-1'],
       ['r1', 'finish', 'person-1'],
@@ -107,7 +107,7 @@ describe('instance policy from the host', () => {
 
     const fetchImpl = routes();
     const refusing = createSuperofficeGateway({
-      apiKey: KEY,
+      accessToken: KEY,
       baseUrl: BASE,
       fetchImpl: fetchImpl as unknown as typeof fetch,
       policy: {
@@ -117,14 +117,14 @@ describe('instance policy from the host', () => {
         },
       },
     });
-    const write = await refusing.callTool('create_item', { name: 'n' });
+    const write = await refusing.callTool('create_company', { name: 'n' });
     expect(write.isError).toBe(true);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('rejects an unclear policy when the instance is created', () => {
     const create = (policy: unknown) => () =>
-      createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, policy: policy as never });
+      createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, policy: policy as never });
     expect(create({ disabledTools: ['no_such_tool'] })).toThrow(/is not a known tool/);
     expect(create({ enableWrites: 'yes' })).toThrow(/enableWrites/);
     expect(create({ audit: 'file.jsonl' })).toThrow(/audit/);
@@ -133,8 +133,8 @@ describe('instance policy from the host', () => {
 
   it('still uses the environment without a host policy', async () => {
     process.env.SUPEROFFICE_ENABLE_WRITES = 'true';
-    const gw = createSuperofficeGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch });
-    const write = await gw.callTool('create_item', { name: 'n' });
+    const gw = createSuperofficeGateway({ accessToken: KEY, baseUrl: BASE, fetchImpl: routes() as unknown as typeof fetch });
+    const write = await gw.callTool('create_company', { name: 'n' });
     expect(write.isError).toBeUndefined();
   });
 });

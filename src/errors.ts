@@ -58,9 +58,10 @@ function headerPattern(name: string): RegExp {
 /** Patterns that are always applied: credential-shaped key/value pairs. They hold no secret values. */
 const BASE_PATTERNS: readonly RegExp[] = [
   headerPattern('x-api-key'),
+  headerPattern('so-apptoken'),
   // Any scheme word (Bearer, Basic, Token, ...) followed by the credentials.
   /["']?authorization["']?\s*[:=]\s*["']?(?:[a-z][\w-]*\s+)?[^"',\s}]+/gi,
-  /(apiKey|SUPEROFFICE_API_KEY|api_key|access_token)["']?\s*[:=]\s*["']?[^"',\s}]+/gi,
+  /(accessToken|SUPEROFFICE_ACCESS_TOKEN|api_key|access_token|refresh_token|refreshToken|client_secret|clientSecret)["']?\s*[:=]\s*["']?[^"',\s}]+/gi,
 ];
 
 /** What redaction and the sink check need of a redactor: a SecretRedactor, or its `forRecords` view. */
@@ -213,10 +214,14 @@ function applyPatterns(value: string, patterns: readonly RegExp[]): string {
 
 /** Our own guidance per HTTP status. Replace or extend with the vendor's documented statuses. */
 const STATUS_HINTS: Record<number, string> = {
-  401: 'The API key was rejected (invalid or expired). The server operator must renew SUPEROFFICE_API_KEY.',
-  403: 'The API key has no access to this resource. Retrying will not help.',
-  404: 'The object was not found, or the API key has no access to it. Check the ids.',
-  429: 'The upstream API is throttling requests. Wait and retry later.',
+  400: 'SuperOffice refused the request as invalid. Check the values sent; nothing was changed.',
+  401: 'The access token was rejected (invalid or expired). Renew the access and retry.',
+  403: "The connected user's rights in SuperOffice do not allow this. Retrying will not help.",
+  404: 'The record was not found, or the connected user cannot see it. Check the ids.',
+  409: 'SuperOffice refused the change because the record changed in the meantime. Read it again before retrying.',
+  412: 'SuperOffice refused the change because the record changed in the meantime. Read it again before retrying.',
+  421: 'The tenant address does not match the one SuperOffice gave at sign-in. Connect again.',
+  429: 'SuperOffice is throttling requests. Wait and retry later.',
 };
 
 /**
@@ -328,7 +333,7 @@ export function failureMetadata(error: unknown): FailureMetadata | undefined {
 export function httpErrorMessage(status: number, retryAfter?: string): string {
   const retryMs = parseRetryAfterMs(retryAfter);
   return [
-    `Superoffice API request failed with HTTP ${status}`,
+    `SuperOffice API request failed with HTTP ${status}`,
     Object.hasOwn(STATUS_HINTS, status) ? STATUS_HINTS[status] : undefined,
     retryMs === undefined ? undefined : `retry-after=${Math.ceil(retryMs / 1000)}s`,
   ]
@@ -408,12 +413,12 @@ export function redactDeep(value: unknown, redactor?: Redactor, depth = 0): unkn
  */
 export function nestedFailureText(error: unknown): string {
   if (error instanceof SuperofficeHttpError) {
-    return `Superoffice API request failed with HTTP ${error.status}`;
+    return `SuperOffice API request failed with HTTP ${error.status}`;
   }
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-    return 'Superoffice API request timed out.';
+    return 'SuperOffice API request timed out.';
   }
-  return 'Superoffice API request failed.';
+  return 'SuperOffice API request failed.';
 }
 
 /** Keys whose value is a failure context: anything inside that carries an error or a message is a failure. */
@@ -428,8 +433,8 @@ function failureEntry(value: unknown): { status?: number; message: string } {
   const status =
     typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>).status : undefined;
   return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
-    ? { status, message: `Superoffice API request failed with HTTP ${status}` }
-    : { message: 'Superoffice API request failed.' };
+    ? { status, message: `SuperOffice API request failed with HTTP ${status}` }
+    : { message: 'SuperOffice API request failed.' };
 }
 
 /** A failure list: every element (an object with any fields, a text, a list) becomes a failureEntry. */
@@ -474,8 +479,8 @@ export function nestedFailuresAsStatus(value: unknown, depth = 0, context = fals
   const present = (field: string) => Object.hasOwn(record, field) && record[field] !== null && record[field] !== undefined;
   if (failedStatus || present('error') || (context && FAILURE_FIELDS.some(present))) {
     return failedStatus
-      ? { status, error: `Superoffice API request failed with HTTP ${status}` }
-      : { error: 'Superoffice API request failed.' };
+      ? { status, error: `SuperOffice API request failed with HTTP ${status}` }
+      : { error: 'SuperOffice API request failed.' };
   }
   return Object.fromEntries(
     Object.entries(record).map(([key, entry]) => [

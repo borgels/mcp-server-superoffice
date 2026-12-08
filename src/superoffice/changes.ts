@@ -1,0 +1,565 @@
+import { z } from 'zod/v4';
+import { BatchRowNotSentError, rowWrite, runBatch, type BatchOutcome } from '../batch.js';
+import { formatUnknownError, nestedFailuresAsStatus, nestedFailureText, SuperofficeHttpError } from '../errors.js';
+import { encodePathParam } from '../path-params.js';
+import type { UpstreamClient } from './client.js';
+import { redactInScope } from './policy.js';
+import { SALE_STATUSES, TICKET_STATUSES, type SaleStatus, type TicketStatus } from './resources.js';
+import { amountInput, idNumber, idText, isoDateInput, localDateTimeInput, recordId, record, text } from './values.js';
+
+/**
+ * Changes. A new record is posted as the fields given (SuperOffice fills in its own defaults); a change reads the record,
+ * sets only the fields given and puts it back whole, as SuperOffice's REST API documents for its entities. Nothing here
+ * deletes a company, a person, a sale, a project or a request, and nothing touches users, roles, lists or settings
+ * (the client refuses every other write, see ALLOWED_WRITES). The only delete is of a planned follow-up that is not
+ * done and has no other participants, checked right before the delete.
+ */
+
+const shortText = (max: number) => z.string().trim().min(1).max(max);
+const optionalText = (max: number) => z.string().trim().max(max).optional();
+
+// ---- Companies ----------------------------------------------------------------------------------------------------
+
+export const companyFields = {
+  department: optionalText(200).describe('Department or second name line.'),
+  orgNr: optionalText(40).describe('Organisation number (CVR in Denmark).'),
+  phone: optionalText(60).describe('Main phone number. On a change it replaces the first phone number.'),
+  email: optionalText(200).describe('Main email address. On a change it replaces the first email address.'),
+  website: optionalText(500).describe('Website. On a change it replaces the first web address.'),
+  categoryId: recordId.optional().describe('Category id (list Category).'),
+  businessId: recordId.optional().describe('Business (industry) id (list Business).'),
+  ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id (see list_users).'),
+  description: optionalText(4000).describe('Free-text information on the company. On a change it replaces the text.'),
+};
+
+export const companyRow = z.strictObject({
+  name: shortText(200).describe('Company name.'),
+  ...companyFields,
+});
+
+type CompanyFields = {
+  name?: string;
+  department?: string;
+  orgNr?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  categoryId?: z.infer<typeof recordId>;
+  businessId?: z.infer<typeof recordId>;
+  ownerAssociateId?: z.infer<typeof recordId>;
+  description?: string;
+};
+
+/** Replace the first element of a list of entity elements (phones, emails, urls), or add one. */
+function withFirstElement(list: unknown, value: string): unknown[] {
+  const elements = Array.isArray(list) ? [...list] : [];
+  if (elements.length === 0) return [{ Value: value }];
+  elements[0] = { ...record(elements[0]), Value: value };
+  return elements;
+}
+
+function applyCompanyFields(entity: Record<string, unknown>, input: CompanyFields): Record<string, unknown> {
+  const next = { ...entity };
+  if (input.name !== undefined) next.Name = input.name;
+  if (input.department !== undefined) next.Department = input.department;
+  if (input.orgNr !== undefined) next.OrgNr = input.orgNr;
+  if (input.phone !== undefined) next.Phones = withFirstElement(entity.Phones, input.phone);
+  if (input.email !== undefined) next.Emails = withFirstElement(entity.Emails, input.email);
+  if (input.website !== undefined) next.Urls = withFirstElement(entity.Urls, input.website);
+  if (input.categoryId !== undefined) next.Category = { Id: idNumber(input.categoryId) };
+  if (input.businessId !== undefined) next.Business = { Id: idNumber(input.businessId) };
+  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.description !== undefined) next.Description = input.description;
+  return next;
+}
+
+export async function createCompany(client: UpstreamClient, input: z.infer<typeof companyRow>): Promise<unknown> {
+  return nestedFailuresAsStatus(await client.post('/v1/Contact', applyCompanyFields({}, input)));
+}
+
+export async function updateCompany(
+  client: UpstreamClient,
+  input: CompanyFields & { companyId: z.infer<typeof recordId> },
+): Promise<unknown> {
+  const path = `/v1/Contact/${encodePathParam(idText(input.companyId), 'companyId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  return nestedFailuresAsStatus(await client.put(path, applyCompanyFields(current, input)));
+}
+
+/** Our text for a row's error, redacted with the call's redactor. */
+const describeError = (error: unknown): string => redactInScope(formatUnknownError(error));
+
+export async function createCompanies(client: UpstreamClient, input: { items: Array<z.infer<typeof companyRow>> }): Promise<BatchOutcome> {
+  return runBatch(input.items, {
+    check: (item, index) =>
+      input.items.findIndex(other => other.name.toLowerCase() === item.name.toLowerCase() && (other.department ?? '') === (item.department ?? '')) !==
+      index
+        ? 'the same name as an earlier row'
+        : undefined,
+    sendOne: item => rowWrite(createCompany(client, item)),
+    describeError,
+  });
+}
+
+// ---- Persons ------------------------------------------------------------------------------------------------------
+
+export const personFields = {
+  title: optionalText(200).describe('Job title.'),
+  email: optionalText(200).describe('Email address. On a change it replaces the first email address.'),
+  phone: optionalText(60).describe('Direct (office) phone. On a change it replaces the first office phone.'),
+  mobile: optionalText(60).describe('Mobile phone. On a change it replaces the first mobile phone.'),
+  ownerAssociateId: recordId.optional().describe('Our responsible user, as an associate id.'),
+  description: optionalText(4000).describe('Free-text information on the person. On a change it replaces the text.'),
+};
+
+type PersonFields = {
+  firstName?: string;
+  lastName?: string;
+  title?: string;
+  email?: string;
+  phone?: string;
+  mobile?: string;
+  ownerAssociateId?: z.infer<typeof recordId>;
+  description?: string;
+  retired?: boolean;
+};
+
+function applyPersonFields(entity: Record<string, unknown>, input: PersonFields): Record<string, unknown> {
+  const next = { ...entity };
+  if (input.firstName !== undefined) next.Firstname = input.firstName;
+  if (input.lastName !== undefined) next.Lastname = input.lastName;
+  if (input.title !== undefined) next.Title = input.title;
+  if (input.email !== undefined) next.Emails = withFirstElement(entity.Emails, input.email);
+  if (input.phone !== undefined) next.OfficePhones = withFirstElement(entity.OfficePhones, input.phone);
+  if (input.mobile !== undefined) next.MobilePhones = withFirstElement(entity.MobilePhones, input.mobile);
+  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.description !== undefined) next.Description = input.description;
+  if (input.retired !== undefined) next.Retired = input.retired;
+  return next;
+}
+
+export async function createPerson(
+  client: UpstreamClient,
+  input: PersonFields & { companyId?: z.infer<typeof recordId>; firstName: string; lastName: string },
+): Promise<unknown> {
+  const body = applyPersonFields(input.companyId === undefined ? {} : { Contact: { ContactId: idNumber(input.companyId) } }, input);
+  return nestedFailuresAsStatus(await client.post('/v1/Person', body));
+}
+
+export async function updatePerson(client: UpstreamClient, input: PersonFields & { personId: z.infer<typeof recordId> }): Promise<unknown> {
+  const path = `/v1/Person/${encodePathParam(idText(input.personId), 'personId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  return nestedFailuresAsStatus(await client.put(path, applyPersonFields(current, input)));
+}
+
+export async function movePerson(
+  client: UpstreamClient,
+  input: { personId: z.infer<typeof recordId>; toCompanyId: z.infer<typeof recordId> },
+): Promise<unknown> {
+  const person = encodePathParam(idText(input.personId), 'personId');
+  const company = encodePathParam(idText(input.toCompanyId), 'toCompanyId');
+  await client.post(`/v1/Person/${person}/MoveTo/${company}`);
+  return { personId: idText(input.personId), movedToCompanyId: idText(input.toCompanyId) };
+}
+
+// ---- Follow-ups ---------------------------------------------------------------------------------------------------
+
+export const followUpRow = z.strictObject({
+  kind: z.enum(['meeting', 'task']).describe('meeting: in the diary at a time. task: on the to-do list.'),
+  title: shortText(200).describe('Short title.'),
+  text: optionalText(4000).describe('The text: agenda, what to do, or what happened.'),
+  start: localDateTimeInput.describe('Start, local time of the tenant: YYYY-MM-DDTHH:MM.'),
+  end: localDateTimeInput.optional().describe('End, local time. Default: one hour after the start for a meeting, the start for a task.'),
+  completed: z
+    .boolean()
+    .optional()
+    .describe('True to register something that already happened (a call made, a meeting held). Default false.'),
+  companyId: recordId.optional().describe('The company it concerns.'),
+  personId: recordId.optional().describe('The person it concerns.'),
+  saleId: recordId.optional().describe('The sale it belongs to.'),
+  projectId: recordId.optional().describe('The project it belongs to.'),
+  taskTypeId: recordId.optional().describe('Type of follow-up (list Task: phone call, meeting, email ...).'),
+  ownerAssociateId: recordId.optional().describe('Whose diary or list it goes in, as an associate id. Default: the connected user.'),
+  location: optionalText(200),
+});
+
+export type FollowUpRow = z.infer<typeof followUpRow>;
+
+function plusHour(value: string): string {
+  const [date, time] = value.split('T') as [string, string];
+  const [hours, minutes] = time.split(':').map(Number) as [number, number];
+  const at = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), hours + 1, minutes));
+  return at.toISOString().slice(0, 16);
+}
+
+function seconds(value: string): string {
+  return value.length === 16 ? `${value}:00` : value;
+}
+
+export function followUpBody(input: FollowUpRow): Record<string, unknown> {
+  const end = input.end ?? (input.kind === 'meeting' ? plusHour(input.start) : input.start);
+  if (end < input.start) throw new Error('Refused: the end is before the start. Nothing was sent.');
+  return {
+    Title: input.title,
+    Description: input.text ?? input.title,
+    StartDate: seconds(input.start),
+    EndDate: seconds(end),
+    Type: input.kind === 'meeting' ? 'inDiary' : 'inChecklist',
+    Completed: input.completed ? 'Completed' : 'NotStarted',
+    ...(input.companyId !== undefined ? { Contact: { ContactId: idNumber(input.companyId) } } : {}),
+    ...(input.personId !== undefined ? { Person: { PersonId: idNumber(input.personId) } } : {}),
+    ...(input.saleId !== undefined ? { Sale: { SaleId: idNumber(input.saleId) } } : {}),
+    ...(input.projectId !== undefined ? { Project: { ProjectId: idNumber(input.projectId) } } : {}),
+    ...(input.taskTypeId !== undefined ? { Task: { TaskListItemId: idNumber(input.taskTypeId) } } : {}),
+    ...(input.ownerAssociateId !== undefined ? { Associate: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
+    ...(input.location !== undefined ? { Location: input.location } : {}),
+  };
+}
+
+export async function createFollowUp(client: UpstreamClient, input: FollowUpRow): Promise<unknown> {
+  return nestedFailuresAsStatus(await client.post('/v1/Appointment', followUpBody(input)));
+}
+
+export async function createFollowUps(client: UpstreamClient, input: { items: FollowUpRow[] }): Promise<BatchOutcome> {
+  return runBatch(input.items, {
+    check: item => {
+      const end = item.end ?? item.start;
+      return end < item.start ? 'the end is before the start' : undefined;
+    },
+    sendOne: item => rowWrite(createFollowUp(client, item)),
+    describeError,
+  });
+}
+
+export async function updateFollowUp(
+  client: UpstreamClient,
+  input: {
+    appointmentId: z.infer<typeof recordId>;
+    title?: string;
+    text?: string;
+    start?: string;
+    end?: string;
+    completed?: boolean;
+    ownerAssociateId?: z.infer<typeof recordId>;
+    location?: string;
+  },
+): Promise<unknown> {
+  const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  const next = { ...current };
+  if (input.title !== undefined) next.Title = input.title;
+  if (input.text !== undefined) next.Description = input.text;
+  if (input.start !== undefined) next.StartDate = seconds(input.start);
+  if (input.end !== undefined) next.EndDate = seconds(input.end);
+  if (input.completed !== undefined) next.Completed = input.completed ? 'Completed' : 'NotStarted';
+  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.location !== undefined) next.Location = input.location;
+  const start = text(next.StartDate);
+  const end = text(next.EndDate);
+  if (start && end && end < start) throw new Error('Refused: the end is before the start. Nothing was sent.');
+  return nestedFailuresAsStatus(await client.put(path, next));
+}
+
+/**
+ * Delete a planned follow-up. Refused, with nothing deleted, when it is done (it is history), when it has other
+ * participants (an invitation may have gone out), or when it is not a diary or to-do entry.
+ */
+export async function deleteFollowUp(client: UpstreamClient, input: { appointmentId: z.infer<typeof recordId> }): Promise<unknown> {
+  const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  if (current.Completed === 'Completed') {
+    throw new Error('Refused: the follow-up is done and is part of the history, so it is not deleted. Nothing was deleted.');
+  }
+  if (current.Type !== 'inDiary' && current.Type !== 'inChecklist') {
+    throw new Error('Refused: only a planned meeting or task can be deleted. Nothing was deleted.');
+  }
+  // A booking (an invitation sent to others, or one this user was invited to) or a repeated follow-up is not deleted.
+  if ((typeof current.MotherId === 'number' && current.MotherId !== 0) || current.BookingType === 'Participant') {
+    throw new Error('Refused: the follow-up has other participants, who may have been invited. Nothing was deleted.');
+  }
+  const recurrence = current.Recurrence && typeof current.Recurrence === 'object' ? (current.Recurrence as Record<string, unknown>) : {};
+  if ((typeof recurrence.RecurrenceId === 'number' && recurrence.RecurrenceId !== 0) || current.IsRecurrence === true || recurrence.IsRecurrence === true) {
+    throw new Error('Refused: the follow-up repeats; delete it in SuperOffice. Nothing was deleted.');
+  }
+  const participants = Array.isArray(current.Participants) ? current.Participants.length : 0;
+  if (participants > 1) {
+    throw new Error('Refused: the follow-up has other participants, who may have been invited. Nothing was deleted.');
+  }
+  await client.delete(path);
+  return { appointmentId: idText(input.appointmentId), deleted: true };
+}
+
+// ---- Sales --------------------------------------------------------------------------------------------------------
+
+export const saleFields = {
+  heading: optionalText(200).describe('What the sale is (its heading).'),
+  amount: amountInput.optional().describe('Amount as a decimal string, e.g. "125000.00".'),
+  currencyId: recordId.optional().describe('Currency id (list Currency). Default: the tenant default.'),
+  saleDate: isoDateInput.optional().describe('Expected (or actual) closing date, YYYY-MM-DD.'),
+  stageId: recordId.optional().describe('Sale stage id (list Rating holds the sale stages).'),
+  probability: z.number().int().min(0).max(100).optional().describe('Probability in percent, when it differs from the stage default.'),
+  personId: recordId.optional().describe('Contact person on the customer side.'),
+  saleTypeId: recordId.optional().describe('Sale type id (list SaleType).'),
+  sourceId: recordId.optional().describe('Lead source id (list Source).'),
+  ownerAssociateId: recordId.optional().describe('Our salesperson, as an associate id.'),
+  description: optionalText(4000).describe('Sale text. On a change it replaces the text.'),
+};
+
+type SaleFields = {
+  heading?: string;
+  amount?: string;
+  currencyId?: z.infer<typeof recordId>;
+  saleDate?: string;
+  stageId?: z.infer<typeof recordId>;
+  probability?: number;
+  personId?: z.infer<typeof recordId>;
+  saleTypeId?: z.infer<typeof recordId>;
+  sourceId?: z.infer<typeof recordId>;
+  ownerAssociateId?: z.infer<typeof recordId>;
+  description?: string;
+};
+
+function applySaleFields(entity: Record<string, unknown>, input: SaleFields): Record<string, unknown> {
+  const next = { ...entity };
+  if (input.heading !== undefined) next.Heading = input.heading;
+  if (input.amount !== undefined) next.Amount = Number(input.amount);
+  if (input.currencyId !== undefined) next.Currency = { Id: idNumber(input.currencyId) };
+  if (input.saleDate !== undefined) next.Saledate = `${input.saleDate}T00:00:00`;
+  if (input.stageId !== undefined) next.Rating = { Id: idNumber(input.stageId) };
+  if (input.probability !== undefined) next.Probability = input.probability;
+  if (input.personId !== undefined) next.Person = { PersonId: idNumber(input.personId) };
+  if (input.saleTypeId !== undefined) next.SaleType = { Id: idNumber(input.saleTypeId) };
+  if (input.sourceId !== undefined) next.Source = { Id: idNumber(input.sourceId) };
+  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.description !== undefined) next.SaleText = input.description;
+  return next;
+}
+
+export async function createSale(
+  client: UpstreamClient,
+  input: SaleFields & { companyId: z.infer<typeof recordId>; heading: string; saleDate: string },
+): Promise<unknown> {
+  const body = applySaleFields({ Contact: { ContactId: idNumber(input.companyId) }, Status: 'Open' }, input);
+  return nestedFailuresAsStatus(await client.post('/v1/Sale', body));
+}
+
+export const saleUpdateRow = z.strictObject({ saleId: recordId.describe('Sale id.'), ...saleFields });
+
+export async function updateSale(client: UpstreamClient, input: z.infer<typeof saleUpdateRow>): Promise<unknown> {
+  const path = `/v1/Sale/${encodePathParam(idText(input.saleId), 'saleId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  return nestedFailuresAsStatus(await client.put(path, applySaleFields(current, input)));
+}
+
+export async function updateSales(client: UpstreamClient, input: { items: Array<z.infer<typeof saleUpdateRow>> }): Promise<BatchOutcome> {
+  return runBatch(input.items, {
+    check: (item, index) => {
+      if (input.items.findIndex(other => idText(other.saleId) === idText(item.saleId)) !== index) return 'the same sale as an earlier row';
+      const { saleId: _saleId, ...fields } = item;
+      return Object.values(fields).every(value => value === undefined) ? 'no field to change' : undefined;
+    },
+    sendOne: async item => {
+      const path = `/v1/Sale/${encodePathParam(idText(item.saleId), 'saleId')}`;
+      // The read comes first and changes nothing: a failure there certainly sent nothing.
+      const current = await client.get(path).then(
+        answer => record(nestedFailuresAsStatus(answer)),
+        (error: unknown) => {
+          throw new BatchRowNotSentError(`the sale could not be read (${nestedFailureText(error)})`);
+        },
+      );
+      return rowWrite(client.put(path, applySaleFields(current, item))).then(nestedFailuresAsStatus);
+    },
+    describeError,
+  });
+}
+
+const SALE_STATUS_TEXT: Record<SaleStatus, string> = { open: 'Open', sold: 'Sold', lost: 'Lost', stalled: 'Stalled' };
+
+export const saleStatusInput = {
+  saleId: recordId.describe('Sale id.'),
+  status: z.enum(SALE_STATUSES).describe('open, sold (won), lost or stalled.'),
+  reasonId: recordId
+    .optional()
+    .describe('Why: for sold a ReasonSold id, for lost a Reason id, for stalled a ReasonStalled id (see list_values).'),
+  saleDate: isoDateInput.optional().describe('The date it was won or lost, YYYY-MM-DD. Default: unchanged.'),
+  amount: amountInput.optional().describe('The final amount, when it differs.'),
+};
+
+export async function setSaleStatus(
+  client: UpstreamClient,
+  input: { saleId: z.infer<typeof recordId>; status: SaleStatus; reasonId?: z.infer<typeof recordId>; saleDate?: string; amount?: string },
+): Promise<unknown> {
+  const path = `/v1/Sale/${encodePathParam(idText(input.saleId), 'saleId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  const next = applySaleFields(current, { saleDate: input.saleDate, amount: input.amount });
+  next.Status = SALE_STATUS_TEXT[input.status];
+  if (input.reasonId !== undefined) {
+    const reason = { Id: idNumber(input.reasonId) };
+    if (input.status === 'sold') next.ReasonSold = reason;
+    else if (input.status === 'lost') next.Reason = reason;
+    else if (input.status === 'stalled') next.ReasonStalled = reason;
+  }
+  return nestedFailuresAsStatus(await client.put(path, next));
+}
+
+// ---- Projects -----------------------------------------------------------------------------------------------------
+
+export const projectFields = {
+  typeId: recordId.optional().describe('Project type id (list ProjectType).'),
+  statusId: recordId.optional().describe('Project status id (list ProjectStatus).'),
+  ownerAssociateId: recordId.optional().describe('Project manager, as an associate id.'),
+  endDate: isoDateInput.optional().describe('Planned end date, YYYY-MM-DD.'),
+  description: optionalText(4000),
+};
+
+type ProjectFields = {
+  name?: string;
+  typeId?: z.infer<typeof recordId>;
+  statusId?: z.infer<typeof recordId>;
+  ownerAssociateId?: z.infer<typeof recordId>;
+  endDate?: string;
+  description?: string;
+};
+
+function applyProjectFields(entity: Record<string, unknown>, input: ProjectFields): Record<string, unknown> {
+  const next = { ...entity };
+  if (input.name !== undefined) next.Name = input.name;
+  if (input.typeId !== undefined) next.ProjectType = { Id: idNumber(input.typeId) };
+  if (input.statusId !== undefined) next.ProjectStatus = { Id: idNumber(input.statusId) };
+  if (input.ownerAssociateId !== undefined) next.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
+  if (input.endDate !== undefined) next.EndDate = `${input.endDate}T00:00:00`;
+  if (input.description !== undefined) next.Description = input.description;
+  return next;
+}
+
+export async function createProject(client: UpstreamClient, input: ProjectFields & { name: string }): Promise<unknown> {
+  return nestedFailuresAsStatus(await client.post('/v1/Project', applyProjectFields({}, input)));
+}
+
+export async function updateProject(client: UpstreamClient, input: ProjectFields & { projectId: z.infer<typeof recordId> }): Promise<unknown> {
+  const path = `/v1/Project/${encodePathParam(idText(input.projectId), 'projectId')}`;
+  const current = record(nestedFailuresAsStatus(await client.get(path)));
+  return nestedFailuresAsStatus(await client.put(path, applyProjectFields(current, input)));
+}
+
+// ---- Requests (tickets) -------------------------------------------------------------------------------------------
+
+const TICKET_STATUS_TEXT: Record<TicketStatus, string> = { active: 'Active', closed: 'Closed', postponed: 'Postponed' };
+export { TICKET_STATUSES };
+
+export async function createTicket(
+  client: UpstreamClient,
+  input: {
+    title: string;
+    message: string;
+    personId?: z.infer<typeof recordId>;
+    categoryId?: z.infer<typeof recordId>;
+    priorityId?: z.infer<typeof recordId>;
+    ownerAssociateId?: z.infer<typeof recordId>;
+  },
+): Promise<unknown> {
+  const ticket = record(
+    nestedFailuresAsStatus(
+      await client.post('/v1/Ticket', {
+        Title: input.title,
+        ...(input.personId !== undefined ? { Person: { PersonId: idNumber(input.personId) } } : {}),
+        ...(input.categoryId !== undefined ? { Category: { TicketCategoryId: idNumber(input.categoryId) } } : {}),
+        ...(input.priorityId !== undefined ? { Priority: { TicketPriorityId: idNumber(input.priorityId) } } : {}),
+        ...(input.ownerAssociateId !== undefined ? { OwnedBy: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
+      }),
+    ),
+  );
+  const ticketId = typeof ticket.TicketId === 'number' ? ticket.TicketId : undefined;
+  if (ticketId === undefined) return { ticket, message: { error: 'The request was created, but SuperOffice gave no id for it, so the text was not added.' } };
+  // The request exists now: a failure on its first message is kept in the answer, never thrown as "nothing happened".
+  const message = await client
+    .post('/v1/TicketMessage', { Ticket: { TicketId: ticketId }, Body: input.message, Type: 'Plain', Slevel: 'Internal' })
+    .then(nestedFailuresAsStatus, (error: unknown) => ({ error: nestedFailureText(error) }));
+  return { ticket, message };
+}
+
+export async function updateTicket(
+  client: UpstreamClient,
+  input: {
+    ticketId: z.infer<typeof recordId>;
+    title?: string;
+    status?: TicketStatus;
+    categoryId?: z.infer<typeof recordId>;
+    priorityId?: z.infer<typeof recordId>;
+    ownerAssociateId?: z.infer<typeof recordId>;
+  },
+): Promise<unknown> {
+  const path = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
+  const next = { ...record(nestedFailuresAsStatus(await client.get(path))) };
+  if (input.title !== undefined) next.Title = input.title;
+  if (input.status !== undefined) next.BaseStatus = TICKET_STATUS_TEXT[input.status];
+  if (input.categoryId !== undefined) next.Category = { TicketCategoryId: idNumber(input.categoryId) };
+  if (input.priorityId !== undefined) next.Priority = { TicketPriorityId: idNumber(input.priorityId) };
+  if (input.ownerAssociateId !== undefined) next.OwnedBy = { AssociateId: idNumber(input.ownerAssociateId) };
+  return nestedFailuresAsStatus(await client.put(path, next));
+}
+
+/**
+ * Add a message to a request: an internal note, or a reply to the customer. A reply is saved and then sent; if the send
+ * fails, the saved message is in the answer with the failure, so it is never sent twice by a retry.
+ */
+/** A plain e-mail address, as SuperOffice keeps it on a person or as the address a request came from. */
+const EMAIL = /^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,253}\.[A-Za-z]{2,63}$/;
+
+/**
+ * The customer's address for a reply: the e-mail of the request's contact person, else the address the request came
+ * from. Read from SuperOffice, never taken from the caller, so a reply only ever goes to the customer of the request.
+ */
+function replyAddress(ticket: Record<string, unknown>): string | undefined {
+  const person = ticket.Person && typeof ticket.Person === 'object' ? (ticket.Person as Record<string, unknown>) : {};
+  for (const candidate of [person.Email, ticket.FromAddress]) {
+    if (typeof candidate === 'string' && EMAIL.test(candidate.trim())) return candidate.trim();
+  }
+  return undefined;
+}
+
+export async function addTicketMessage(
+  client: UpstreamClient,
+  input: { ticketId: z.infer<typeof recordId>; text: string; visibility: 'internal' | 'customer' },
+): Promise<unknown> {
+  const ticketPath = `/v1/Ticket/${encodePathParam(idText(input.ticketId), 'ticketId')}`;
+  let to: string | undefined;
+  let subject: string | undefined;
+  if (input.visibility === 'customer') {
+    // Who gets the reply is read from the request first; without an address nothing is saved or sent.
+    const ticket = record(nestedFailuresAsStatus(await client.get(ticketPath)));
+    to = replyAddress(ticket);
+    if (!to) throw new Error('Refused: the request has no customer e-mail address to reply to. Nothing was sent.');
+    subject = typeof ticket.Title === 'string' ? ticket.Title.slice(0, 200) : undefined;
+  }
+  const message = record(
+    nestedFailuresAsStatus(
+      await client.post('/v1/TicketMessage', {
+        Ticket: { TicketId: idNumber(input.ticketId) },
+        Body: input.text,
+        Type: 'Plain',
+        Slevel: input.visibility === 'customer' ? 'External' : 'Internal',
+      }),
+    ),
+  );
+  if (input.visibility !== 'customer') return { message, sent: false };
+  const messageId = typeof message.EjMessageId === 'number' ? message.EjMessageId : undefined;
+  if (messageId === undefined) {
+    return { message, sent: false, sendError: 'The reply was saved, but SuperOffice gave no id for it, so it was not sent. Send it from SuperOffice; do not add it again.' };
+  }
+  const sent = await client
+    .post(`/v1/TicketMessage/${encodePathParam(String(messageId), 'messageId')}/Send`, undefined, { to, cc: '', bcc: '', subject })
+    .then(
+      () => ({ sent: true as boolean | null }),
+      (error: unknown) => {
+        const status = error instanceof SuperofficeHttpError ? error.status : undefined;
+        // A 4xx other than 408: SuperOffice refused the send, so nothing went out. Anything else (a timeout, a lost
+        // answer, a 5xx) may come after the mail was sent: it is unknown, and sending again could send it twice.
+        if (status !== undefined && status >= 400 && status < 500 && status !== 408) {
+          return { sent: false, sendError: `${nestedFailureText(error)}. The reply is saved but was not sent; send it from SuperOffice, do not add it again.` };
+        }
+        return { sent: null, sendError: `${nestedFailureText(error).replace(/\.$/, '')}. The reply is saved and may have been sent; check in SuperOffice before sending it, and do not add it again.` };
+      },
+    );
+  return { message, ...sent };
+}

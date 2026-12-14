@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 - 2026-12-14
+
+- `update_followup` never marks a follow-up that is done as not done again: `completed: false` reads the follow-up right
+  before the change and is refused when it is done, or when its status is missing or unknown.
+- `delete_followup` deletes only a follow-up SuperOffice says is not done (not started or started, and no completed
+  appointment status); a status that is missing or unknown is refused as history.
+- `get_table_row` is marked `broad`: it reads any of the tenant's own tables, chosen by the input.
+
 ## 0.2.0 - 2026-12-08
 
 - A filter value with a backslash or a control character is refused before anything is sent, until SuperOffice's

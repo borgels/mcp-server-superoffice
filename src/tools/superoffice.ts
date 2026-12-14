@@ -580,6 +580,8 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Fetched own table row.',
+    // Any of the tenant's own tables, chosen by the input: the host gives it only to roles that may read everything.
+    broad: true,
     upstream: [READ('/v1/CustomObject/{table}/{rowId}')],
     functions: [],
     handler: async (client, input) => getCustomObjectRow(client, input),
@@ -809,14 +811,14 @@ export const SUPEROFFICE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'superoffice_update_followup',
     title: 'Update Follow-up (SuperOffice)',
-    description: `Change a follow-up: move it, change its title, text, owner or place, or mark it done (or not done). Only the fields given change. ${changeNote}`,
+    description: `Change a follow-up: move it, change its title, text, owner or place, or mark it done. Only the fields given change. A follow-up that is done is history and is not marked not done again; checked right before the change. ${changeNote}`,
     inputShape: {
       appointmentId: recordId.describe('Follow-up (appointment) id.'),
       title: z.string().trim().min(1).max(200).optional(),
       text: z.string().trim().max(4000).optional().describe('The text. Replaces the text.'),
       start: localDateTimeInput.optional().describe('New start, local time: YYYY-MM-DDTHH:MM.'),
       end: localDateTimeInput.optional().describe('New end, local time.'),
-      completed: z.boolean().optional().describe('true: mark done. false: mark not done.'),
+      completed: z.boolean().optional().describe('true: mark done. false: keep it not done (refused when it is already done).'),
       ownerAssociateId: recordId.optional().describe('Move it to this user (associate id).'),
       location: z.string().trim().max(200).optional(),
       customFields: customFieldsInput,

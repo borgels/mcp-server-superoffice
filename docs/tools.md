@@ -30,7 +30,7 @@ Reads (30):
 | `superoffice_list_users` | The users (associates) of the tenant, to find an owner's associate id. |
 | `superoffice_list_values` | The values of a named list (stages, categories, reasons, currencies, ...). |
 | `superoffice_describe_fields` | The tenant's own fields (user-defined and extra fields) on companies, persons, sales, projects, follow-ups or requests: key, label, type, list, mandatory (fixed form). |
-| `superoffice_describe_table`, `superoffice_get_table_row` | The columns of one of the tenant's own tables (custom object, `y_...`), and one row by id. |
+| `superoffice_describe_table`, `superoffice_get_table_row` | The columns of one of the tenant's own tables (custom object, `y_...`), and one row by id. `get_table_row` is broad: it reads any own table. |
 
 Changes (24, off unless writes are enabled):
 
@@ -40,11 +40,11 @@ Changes (24, off unless writes are enabled):
 | `superoffice_create_companies` *(batch)* | Create up to 200 companies, one request per row. |
 | `superoffice_create_person`, `superoffice_update_person` | Create or change a person. |
 | `superoffice_move_person` | Move a person to another company. |
-| `superoffice_create_followup`, `superoffice_update_followup` | Create or change a meeting or task, linked to a company, person, sale or project. |
+| `superoffice_create_followup`, `superoffice_update_followup` | Create or change a meeting or task, linked to a company, person, sale or project. One that is done is never marked not done again (checked right before the change). |
 | `superoffice_create_followups` *(batch)* | Create up to 200 meetings or tasks. |
 | `superoffice_add_followup_participants` | Add colleagues or contact persons to a meeting that is not done, without e-mail (`create_followup` also takes `participants`, also without e-mail). |
 | `superoffice_invite_followup_participants` | Add them and have SuperOffice e-mail each an invitation; a contact person is outside the company. Marked `sendsToOutside` in the gateway catalog. |
-| `superoffice_delete_followup` | Delete a planned meeting or task that is not done, does not repeat and has no other participants or bookings (checked right before the delete). |
+| `superoffice_delete_followup` | Delete a planned meeting or task that SuperOffice says is not done (a missing or unknown status counts as done), does not repeat and has no other participants or bookings (checked right before the delete). |
 | `superoffice_create_sale`, `superoffice_update_sale` | Create or change a sale: amount, closing date, stage, probability, owner. |
 | `superoffice_update_sales` *(batch)* | Change up to 200 sales, one PATCH per row. |
 | `superoffice_set_sale_status` | Mark a sale sold, lost, stalled or open again, with the reason. |

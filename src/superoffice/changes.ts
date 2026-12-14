@@ -451,16 +451,33 @@ export async function updateFollowUp(
   if (input.ownerAssociateId !== undefined) body.Associate = { AssociateId: idNumber(input.ownerAssociateId) };
   if (input.location !== undefined) body.Location = input.location;
   if (input.customFields !== undefined) body.CustomFields = input.customFields;
-  if (input.start !== undefined && input.end !== undefined) {
-    if (seconds(input.end) < seconds(input.start)) throw new Error('Refused: the end is before the start. Nothing was sent.');
-  } else if (input.start !== undefined || input.end !== undefined) {
-    // Only one end of the time moves: the other is read, so a follow-up never ends before it starts.
+  if (input.start !== undefined && input.end !== undefined && seconds(input.end) < seconds(input.start)) {
+    throw new Error('Refused: the end is before the start. Nothing was sent.');
+  }
+  const oneEnd = (input.start === undefined) !== (input.end === undefined);
+  if (input.completed === false || oneEnd) {
+    // Read right before the change: a follow-up that is done is history and is never marked not done again, and when
+    // only one end of the time moves the other is read, so a follow-up never ends before it starts.
     const current = record(nestedFailuresAsStatus(await client.get(path)));
+    if (input.completed === false && !isNotDone(current)) {
+      throw new Error('Refused: the follow-up is done and is part of the history, so it is not marked not done again. Nothing was sent.');
+    }
+    if (!oneEnd) return patchEntity(client, path, body);
     const start = text(body.StartDate) ?? text(current.StartDate);
     const end = text(body.EndDate) ?? text(current.EndDate);
     if (start && end && end < start) throw new Error('Refused: the end is before the start. Nothing was sent.');
   }
   return patchEntity(client, path, body);
+}
+
+/**
+ * True only when SuperOffice says the follow-up is not done: its activity status is not started or started, and its
+ * appointment status (when given) is not a completed one. A status that is missing or unknown counts as done, so a
+ * check on it refuses rather than touches history.
+ */
+export function isNotDone(current: Record<string, unknown>): boolean {
+  if (current.Completed !== 'NotStarted' && current.Completed !== 'Started') return false;
+  return !(typeof current.Status === 'string' && /completed/i.test(current.Status));
 }
 
 /**
@@ -470,7 +487,7 @@ export async function updateFollowUp(
 export async function deleteFollowUp(client: UpstreamClient, input: { appointmentId: z.infer<typeof recordId> }): Promise<unknown> {
   const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
   const current = record(nestedFailuresAsStatus(await client.get(path)));
-  if (current.Completed === 'Completed') {
+  if (!isNotDone(current)) {
     throw new Error('Refused: the follow-up is done and is part of the history, so it is not deleted. Nothing was deleted.');
   }
   if (current.Type !== 'inDiary' && current.Type !== 'inChecklist') {

@@ -1,6 +1,7 @@
 // The SuperOffice tools against answers shaped like SuperOffice's published REST reference (made-up values): which
 // requests each tool sends, the bodies of changes, the checks before a delete, and the writes the client refuses.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { superofficeToolCatalog } from '../src/gateway.js';
 import { SuperofficeClient } from '../src/superoffice/client.js';
 import { BASE, gateway, texts } from './helpers.js';
 
@@ -198,6 +199,28 @@ describe('changes', () => {
     expect(calls(fetchImpl).map(call => call.method)).toEqual(['PATCH', 'GET']);
   });
 
+  it('never marks a follow-up that is done as not done again, checked right before the change', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/v1/Appointment/41`]: { body: { AppointmentId: 41, Completed: 'Started' } },
+      [`PATCH ${BASE}/v1/Appointment/41`]: { body: { AppointmentId: 41 } },
+      [`GET ${BASE}/v1/Appointment/42`]: { body: { AppointmentId: 42, Completed: 'Completed' } },
+      [`GET ${BASE}/v1/Appointment/43`]: { body: { AppointmentId: 43 } },
+      [`GET ${BASE}/v1/Appointment/44`]: { body: { AppointmentId: 44, Completed: 'NotStarted', Status: 'Completed' } },
+    });
+    expect((await gw.callTool('update_followup', { appointmentId: 41, completed: false })).isError).toBeUndefined();
+    for (const id of [42, 43, 44]) {
+      const result = await gw.callTool('update_followup', { appointmentId: id, completed: false, title: 'x' });
+      expect(result.isError, String(id)).toBe(true);
+      expect(texts(result)[0]).toContain('is done');
+    }
+    expect(calls(fetchImpl).map(call => call.method)).toEqual(['GET', 'PATCH', 'GET', 'GET', 'GET']);
+  });
+
+  it('marks get_table_row as broad: any own table, chosen by the input', () => {
+    const entry = superofficeToolCatalog.find(tool => tool.name === 'get_table_row');
+    expect(entry?.broad).toBe(true);
+  });
+
   it('refuses a change with no field to change before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
     const result = await gw.callTool('update_company', { companyId: '11' });
@@ -242,6 +265,9 @@ describe('changes', () => {
       [`GET ${BASE}/v1/Appointment/45`]: { body: { ...planned, AppointmentId: 45, MotherId: 40 } },
       [`GET ${BASE}/v1/Appointment/46`]: { body: { ...planned, AppointmentId: 46, BookingType: 'Participant' } },
       [`GET ${BASE}/v1/Appointment/47`]: { body: { ...planned, AppointmentId: 47, Recurrence: { RecurrenceId: 9 } } },
+      [`GET ${BASE}/v1/Appointment/48`]: { body: { ...planned, AppointmentId: 48, Completed: undefined } },
+      [`GET ${BASE}/v1/Appointment/49`]: { body: { ...planned, AppointmentId: 49, Completed: 'Unknown' } },
+      [`GET ${BASE}/v1/Appointment/50`]: { body: { ...planned, AppointmentId: 50, Status: 'BookingCompleted' } },
     });
     expect((await gw.callTool('delete_followup', { appointmentId: 41 })).structuredContent).toEqual({ appointmentId: '41', deleted: true });
     for (const [id, reason] of [
@@ -251,6 +277,9 @@ describe('changes', () => {
       [45, 'other participants'],
       [46, 'other participants'],
       [47, 'repeats'],
+      [48, 'is done'],
+      [49, 'is done'],
+      [50, 'is done'],
     ] as const) {
       const result = await gw.callTool('delete_followup', { appointmentId: id });
       expect(result.isError).toBe(true);

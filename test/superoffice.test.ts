@@ -328,6 +328,7 @@ describe('changes', () => {
     const result = await gw.callTool('move_person', { personId: 21, toCompanyId: 12 });
     expect(result.isError).toBeUndefined();
     expect(calls(fetchImpl)).toHaveLength(1);
+    expect(calls(fetchImpl)[0]!.url.searchParams.get('moveAfterDate')).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00$/);
   });
 
   it('sends a reply only to the customer of the request, read from SuperOffice, with empty Cc and Bcc', async () => {

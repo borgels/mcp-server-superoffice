@@ -20,8 +20,11 @@ not held to these guarantees.
 - **(b) No vendor-controlled free text in errors.** An error carries our own
   fixed text, the HTTP status, numbers we parse (Retry-After), and codes from
   a fixed list we wrote down; never a response body, a vendor message or
-  code, a redirect's `Location`, a type or field name from the vendor, or
-  the message of an error thrown while reading a response. A failure kept
+  code, a redirect's `Location`, a type name from the vendor, or the
+  message of an error thrown while reading a response. The one exception is
+  a refused request (400, 422): the error names the fields SuperOffice called
+  wrong, only names in the form of an identifier (at most 10, each at most 64
+  characters), never the vendor's message about them. A failure kept
   inside an otherwise returned result is the status or a fixed text as well.
   Errors never quote the key, the configured address or a refused configuration value (a timeout names its limit in milliseconds).
 - **(c) Results go only to the tenant whose key it is.** One gateway
@@ -66,7 +69,7 @@ on as the API returned them.
 - **One identity per instance.** Every caller acts with the SuperOffice rights of the user whose token the instance holds.
 - **Per-user authorization belongs in front of the server.** The server checks a single bearer token and does not know the end user. For multi-user use, run it behind an identity-aware gateway that decides which users may call which tools, holds the bearer token, and is the only network path to the server. Hosts can also embed the tools through the `./gateway` module export and pass the caller identity into the audit log.
 - **Tool access is not data access.** A gateway controls who may call which tool; every permitted caller still sees everything the API key can see. To separate data, run several instances with different keys.
-- **Writes are off by default.** Write tools are annotated as destructive so clients can ask for confirmation. Read-only tools get a client that refuses non-GET requests. When `SUPEROFFICE_AUDIT_LOG` is set, a write tool does not run unless its start record is written; without it there is no audit record.
+- **Writes are off by default.** Write tools that change or delete existing data, send to someone outside the company or change many records are annotated as destructive, and tools that only add a record or a note as non-destructive writes, so clients can ask for confirmation. Read-only tools get a client that refuses non-GET requests. When `SUPEROFFICE_AUDIT_LOG` is set, a write tool does not run unless its start record is written; without it there is no audit record.
 - **No answers are kept.** What the API answers is passed on to the caller and never stored or cached, not even briefly in memory: every call asks the API again. Rate limits are handled by retrying within a budget, not by reusing an earlier answer. The conformance test (`test/conformance.test.ts`) flags a cache in `src/`.
 - **Upstream content is untrusted input.** Data returned by the API may be written by anyone with access to it. Tool results label it as data; clients that combine this server with other tools should treat it accordingly.
 - **The API key stays on the API origin.** Redirects are never followed, the base URL must use `https`, and error messages and audit records are redacted (by each instance, with that instance's key) and size-capped. See the threat model above for what is and is not guaranteed.

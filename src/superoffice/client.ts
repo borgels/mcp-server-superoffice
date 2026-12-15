@@ -47,6 +47,11 @@ export interface SuperofficeClientOptions {
   retryBudgetMs?: number;
   /** Allow a base URL outside UPSTREAM_HOST_SUFFIXES (env SUPEROFFICE_ALLOW_CUSTOM_BASE_URL=true). */
   allowCustomBaseUrl?: boolean;
+  /**
+   * Allow a loopback base URL (localhost, 127.0.0.1, ::1, over http or https), for local mocks. Default true for the
+   * standalone server; the gateway passes false unless the host allows it (allowLoopbackBaseUrl).
+   */
+  allowLoopbackBaseUrl?: boolean;
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -61,8 +66,9 @@ export const API_KEY_HEADER = 'Authorization';
 
 /**
  * Hosts the access token may be sent to (exact host or any subdomain), e.g.
- * ['api.vendor.com']. Empty: any https host. Loopback http is always allowed
- * for local mocks.
+ * ['api.vendor.com']. Empty: any https host. Loopback http is allowed for
+ * local mocks in the standalone server, and in the gateway only when the host
+ * passes allowLoopbackBaseUrl.
  */
 export const UPSTREAM_HOST_SUFFIXES: readonly string[] = ['superoffice.com'];
 
@@ -203,6 +209,7 @@ export class SuperofficeClient implements UpstreamClient {
       assertSafeBaseUrl(
         this.baseUrl,
         options.allowCustomBaseUrl ?? readEnvBoolean('SUPEROFFICE_ALLOW_CUSTOM_BASE_URL', false),
+        options.allowLoopbackBaseUrl ?? true,
       );
     }
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -596,7 +603,7 @@ function trimTrailingSlash(value: string): string {
   return value.slice(0, end);
 }
 
-function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
+function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean, allowLoopback: boolean): void {
   let parsed: URL;
   try {
     parsed = new URL(baseUrl);
@@ -608,8 +615,11 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
     throw new ConfigError('SUPEROFFICE_BASE_URL must not contain credentials, a query string or a fragment.');
   }
 
-  if (isLocalHost(parsed.hostname) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
-    return;
+  if (isLocalHost(parsed.hostname)) {
+    if (!allowLoopback) {
+      throw new ConfigError('Refusing a loopback base URL: this instance does not allow one (allowLoopbackBaseUrl).');
+    }
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return;
   }
 
   // The tenant's API address: one path segment naming the tenant, then /api (as the webapi_url claim gives it).

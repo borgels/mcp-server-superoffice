@@ -1,5 +1,6 @@
-// Act as a person (src/act-as.ts): the host's verified person reaches the handler through the call scope, a refusal
-// comes back as `actAsRefused` with a fixed text, a malformed person refuses the call before anything is sent, and the
+// Act as a person (src/act-as.ts): the host's verified person reaches the handler through the call scope, every change
+// for a person is refused (not_permitted) until changes in the person's name are built, a refusal comes back as
+// `actAsRefused` with a fixed text, a malformed person refuses the call before anything is sent, and the
 // email is never written to the audit or put in a result.
 import { describe, expect, it, vi } from 'vitest';
 import { ActAsRefusedError, normaliseActAs } from '../src/act-as.js';
@@ -60,17 +61,35 @@ describe('normaliseActAs', () => {
 });
 
 describe('a gateway call with actAs', () => {
-  it('gives the handler the person through the call scope, and only for that call', async () => {
+  it('gives a read the person through the call scope, and only for that call', async () => {
     const { gw, seen } = gateway();
-    expect((await gw.callTool('create_company', { name: 'n' }, { caller: 'p1', actAs: { email: EMAIL } })).isError).toBeUndefined();
-    expect((await gw.callTool('create_company', { name: 'n' }, { caller: 'p1' })).isError).toBeUndefined();
+    expect((await gw.callTool('get_sale', { saleId: '901' }, { caller: 'p1', actAs: { email: EMAIL } })).isError).toBeUndefined();
+    expect((await gw.callTool('get_sale', { saleId: '901' }, { caller: 'p1' })).isError).toBeUndefined();
     expect(seen).toEqual([EMAIL.toLowerCase(), undefined]);
   });
 
-  it('answers a refusal from the handler with actAsRefused and a fixed text, never the email', async () => {
+  it('refuses every change for a person with not_permitted before anything is sent, and makes it without actAs', async () => {
+    const { gw, seen, records } = gateway();
+    for (const [tool, input] of [
+      ['create_company', { name: 'n' }],
+      ['update_sale', { saleId: '901', amount: '10.00' }],
+      ['send_ticket_reply', { ticketId: '7', text: 'Hej' }],
+      ['create_companies', { items: [{ name: 'a' }] }],
+    ] as const) {
+      const result = await gw.callTool(tool, input as never, { caller: 'p1', actAs: { email: EMAIL } });
+      expect(result, tool).toMatchObject({ isError: true, actAsRefused: 'not_permitted' });
+      expect(JSON.stringify(result).toLowerCase()).not.toContain(EMAIL.toLowerCase());
+    }
+    expect(seen).toEqual([]);
+    expect(records.every(record => record.action === 'policy_denied')).toBe(true);
+    expect((await gw.callTool('create_company', { name: 'n' }, { caller: 'p1' })).isError).toBeUndefined();
+    expect(seen).toEqual([undefined]);
+  });
+
+  it('answers a refusal from a handler with actAsRefused and a fixed text, never the email', async () => {
     for (const refusal of ['no_user', 'not_permitted'] as const) {
       const { gw } = gateway(new ActAsRefusedError(refusal));
-      const result = await gw.callTool('create_company', { name: 'n' }, { caller: 'p1', actAs: { email: EMAIL } });
+      const result = await gw.callTool('create_company', { name: 'n' }, { caller: 'p1' });
       expect(result.isError).toBe(true);
       expect(result.actAsRefused).toBe(refusal);
       expect(JSON.stringify(result).toLowerCase()).not.toContain(EMAIL.toLowerCase());
@@ -89,9 +108,9 @@ describe('a gateway call with actAs', () => {
   it('keeps the person of each call to that call when calls run at the same time', async () => {
     const { gw, seen } = gateway();
     await Promise.all([
-      gw.callTool('create_company', { name: 'a' }, { actAs: { email: 'a@demobyg.superoffice' } }),
-      gw.callTool('create_company', { name: 'b' }, { actAs: { email: 'b@demobyg.superoffice' } }),
-      gw.callTool('create_company', { name: 'c' }),
+      gw.callTool('get_sale', { saleId: '1' }, { actAs: { email: 'a@demobyg.superoffice' } }),
+      gw.callTool('get_sale', { saleId: '2' }, { actAs: { email: 'b@demobyg.superoffice' } }),
+      gw.callTool('get_sale', { saleId: '3' }),
     ]);
     expect([...seen].sort()).toEqual(['a@demobyg.superoffice', 'b@demobyg.superoffice', undefined].sort());
   });

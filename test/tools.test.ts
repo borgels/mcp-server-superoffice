@@ -173,12 +173,38 @@ describe('gateway export', () => {
     expect(superofficeGatewayTools.map(t => [t.name, t.riskLevel, t.enabledByDefault])).toEqual(
       SUPEROFFICE_TOOLS.map(t => [
         t.name.replace('superoffice_', ''),
-        t.annotations.readOnlyHint ? 'read' : 'destructive',
+        t.annotations.readOnlyHint ? 'read' : t.annotations.destructiveHint ? 'destructive' : 'write',
         t.annotations.readOnlyHint,
       ]),
     );
     expect(superofficeGatewayTools.filter(t => t.riskLevel === 'read')).toHaveLength(30);
     expect(superofficeGatewayTools.filter(t => t.riskLevel !== 'read')).toHaveLength(24);
+    // Tools that only add (a record, an internal note, participants or members without e-mail) are write; anything
+    // that changes or deletes what is there, closes or loses, sends outside or changes many records is destructive.
+    expect(
+      superofficeGatewayTools
+        .filter(t => t.riskLevel === 'write')
+        .map(t => t.name)
+        .sort(),
+    ).toEqual(
+      [
+        'add_followup_participants',
+        'add_project_member',
+        'add_ticket_note',
+        'add_to_selection',
+        'create_companies',
+        'create_company',
+        'create_followup',
+        'create_followups',
+        'create_person',
+        'create_project',
+        'create_sale',
+        'create_ticket',
+      ].sort(),
+    );
+    for (const name of ['delete_followup', 'set_sale_status', 'update_ticket', 'send_ticket_reply', 'invite_followup_participants', 'update_sales', 'move_person']) {
+      expect(superofficeGatewayTools.find(t => t.name === name)?.riskLevel, name).toBe('destructive');
+    }
     const ajv = new Ajv({ strict: true });
     for (const tool of superofficeGatewayTools) {
       expect(() => ajv.compile(tool.inputSchema), tool.name).not.toThrow();

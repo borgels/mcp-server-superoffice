@@ -20,7 +20,7 @@ Configuration is read from the environment (see `.env.example`). Invalid numbers
 | Variable | Default | Description |
 |---|---|---|
 | `SUPEROFFICE_ACCESS_TOKEN` | – | **Required.** The user's OAuth access token. |
-| `SUPEROFFICE_BASE_URL` | – | **Required.** The tenant's web API address (`webapi_url`). Must be `https` on `superoffice.com` (loopback `http` is allowed for local mocks). |
+| `SUPEROFFICE_BASE_URL` | – | **Required.** The tenant's web API address (`webapi_url`). Must be `https` on `superoffice.com` (loopback `http` is allowed for local mocks in the standalone server; a gateway instance refuses loopback unless the host passes `allowLoopbackBaseUrl: true`). |
 | `SUPEROFFICE_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL on another host than the Online web API hosts (an on-site installation). |
 | `SUPEROFFICE_TIMEOUT_MS` | `30000` | Timeout per request attempt. |
 | `SUPEROFFICE_MAX_CONCURRENCY` | `4` | Maximum concurrent upstream requests. |

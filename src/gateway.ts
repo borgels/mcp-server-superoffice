@@ -37,7 +37,8 @@ import {
  * Several gateway instances (for example one per tenant) can run in one
  * process. Each instance uses only the credentials passed to
  * createSuperofficeGateway (never SUPEROFFICE_ACCESS_TOKEN or SUPEROFFICE_BASE_URL from the
- * environment) and redacts errors with its own secrets only.
+ * environment) and redacts errors with its own secrets only. A loopback base URL is refused unless the host passes
+ * allowLoopbackBaseUrl: true.
  *
  * Instance policy (writes, disabled tools, audit) comes from the host when it
  * passes `policy`: that instance then reads none of SUPEROFFICE_ENABLE_WRITES,
@@ -162,7 +163,13 @@ export interface GatewayToolCatalogEntry {
   readonly sendsToOutside: boolean;
 }
 
-export interface SuperofficeGatewayOptions extends Omit<SuperofficeClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv'> {
+export interface SuperofficeGatewayOptions
+  extends Omit<SuperofficeClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv' | 'allowLoopbackBaseUrl'> {
+  /**
+   * Allow a loopback base URL (localhost, 127.0.0.1, ::1) for this instance, for a host's own local mocks. Default
+   * false: an embedding host never sends a tenant's token to an address on its own machine unless it says so.
+   */
+  allowLoopbackBaseUrl?: boolean;
   /** access token of this instance. Required; never read from the environment. */
   accessToken: string;
   /** API base URL of this instance. Required; never read from the environment. */
@@ -337,6 +344,7 @@ function buildGateway(options: SuperofficeGatewayOptions, accessToken: string) {
     accessToken,
     baseUrl,
     credentialEnv: {},
+    allowLoopbackBaseUrl: clientOptions.allowLoopbackBaseUrl === true,
     // Under a host's policy nothing is read from the environment, this switch included.
     ...(policy ? { allowCustomBaseUrl: clientOptions.allowCustomBaseUrl ?? false } : {}),
   });

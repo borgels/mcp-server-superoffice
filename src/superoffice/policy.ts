@@ -109,8 +109,9 @@ export function currentInstancePolicy(): ResolvedInstancePolicy | undefined {
 
 /**
  * The person the call in progress is made for (src/act-as.ts), or undefined: outside a gateway call, or when the host
- * gave none. A handler that makes a change as the person finds their user by this email, and throws
- * ActAsRefusedError when there is none; it never falls back to the key's own user.
+ * gave none. Until changes in the person's own name are built (SO-Impersonate needs a system user), executeTool
+ * refuses every write tool with ActAsRefusedError('not_permitted') when this is set, before anything is sent; reads go
+ * as the key's own user. A change is never made as the key's own user in the person's place.
  */
 export function currentActAs(): Readonly<ActAs> | undefined {
   return callScope.getStore()?.actAs;

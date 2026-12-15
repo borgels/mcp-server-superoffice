@@ -213,6 +213,7 @@ describe('the gateway', () => {
     const result = await gw.callTool('pipeline_summary', { ownerAssociateId: '5', dateFrom: '2027-01-01' });
     expect(result.structuredContent).toEqual({
       currency: 'DKK',
+      amountsIn: 'saleCurrency',
       openSales: 3,
       total: '125000.60',
       weighted: '52500.10',
@@ -224,6 +225,7 @@ describe('the gateway', () => {
         { owner: 'MHA', count: 2, total: '100000.10', weighted: '50000.05' },
         { owner: 'JKL', count: 1, total: '25000.50', weighted: '2500.05' },
       ],
+      byCurrency: [{ currency: 'DKK', count: 3, total: '125000.60', weighted: '52500.10' }],
       truncated: false,
     });
     const url = new URL(String(fetchImpl.mock.calls[0]?.[0]));
@@ -244,7 +246,67 @@ describe('the gateway', () => {
       },
     });
     const result = await gw.callTool('pipeline_summary', {});
-    expect(result.structuredContent).toMatchObject({ currency: null, openSales: 2, total: null, weighted: null, byStage: [], byOwner: [] });
+    expect(result.structuredContent).toMatchObject({
+      currency: null,
+      amountsIn: null,
+      openSales: 2,
+      total: null,
+      weighted: null,
+      byStage: [{ stage: 'A', count: 2, total: null, weighted: null }],
+      byCurrency: [
+        { currency: 'DKK', count: 1, total: '10.00', weighted: '5.00' },
+        { currency: 'EUR', count: 1, total: '10.00', weighted: '5.00' },
+      ],
+    });
+  });
+
+  it('sums mixed currencies in the base currency SuperOffice gives, and keeps the amounts per currency', async () => {
+    const cell = (value: string) => ({ RawValue: value, DisplayValue: value });
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/v1/Sale`]: {
+        body: {
+          value: [
+            {
+              amount: cell('[F:100]'),
+              amountWeighted: cell('[F:50]'),
+              amountInBaseCurrency: cell('[F:100]'),
+              amountWeightedInBaseCurrency: cell('[F:50]'),
+              currency: cell('DKK'),
+              stage: cell('A'),
+              associateId: cell('X'),
+            },
+            {
+              amount: cell('[F:10]'),
+              amountWeighted: cell('[F:5]'),
+              amountInBaseCurrency: cell('[F:74.6]'),
+              amountWeightedInBaseCurrency: cell('[F:37.3]'),
+              currency: cell('EUR'),
+              stage: cell('A'),
+              associateId: cell('Y'),
+            },
+          ],
+        },
+      },
+    });
+    const result = await gw.callTool('pipeline_summary', {});
+    expect(result.structuredContent).toMatchObject({
+      currency: null,
+      amountsIn: 'baseCurrency',
+      total: '174.60',
+      weighted: '87.30',
+      byStage: [{ stage: 'A', count: 2, total: '174.60', weighted: '87.30' }],
+      byOwner: [
+        { owner: 'X', total: '100.00' },
+        { owner: 'Y', total: '74.60' },
+      ],
+      byCurrency: [
+        { currency: 'DKK', count: 1, total: '100.00', weighted: '50.00' },
+        { currency: 'EUR', count: 1, total: '10.00', weighted: '5.00' },
+      ],
+    });
+    const select = new URL(String(fetchImpl.mock.calls[0]?.[0])).searchParams.get('$select') ?? '';
+    expect(select).toContain('amountInBaseCurrency');
+    expect(select).toContain('amountWeightedInBaseCurrency');
   });
 });
 

@@ -6,13 +6,24 @@ export const READ_TOOL_ANNOTATIONS = {
 } as const;
 
 /**
- * Write tools are annotated destructive unless they can never modify or
- * delete existing data, and non-idempotent when repeating a call creates a
- * duplicate. Use a separate constant for a write tool that only appends.
+ * Write tools that change or delete what is already there, close or lose something, send to someone outside the
+ * company, or change many records in one call: destructive (risk level `destructive` in the gateway catalog).
  */
 export const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const;
+
+/**
+ * Write tools that only add: a new record, an internal note, a participant or member added without any e-mail. They
+ * never change or delete existing data (risk level `write` in the gateway catalog). Not idempotent: repeating a call
+ * adds a duplicate.
+ */
+export const CREATE_TOOL_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
   idempotentHint: false,
   openWorldHint: true,
 } as const;

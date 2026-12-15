@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.3.0 - 2026-12-15
+
+Fixes from an independent review.
+
+- `move_person` sends SuperOffice's required `moveAfterDate`. New input `moveActivitiesFrom` (YYYY-MM-DD, default
+  today): the person's activities dated on or after it move with the person, older ones stay with the old company.
+- Act as a person: when the host passes `actAs`, every write tool is refused with `actAsRefused: 'not_permitted'`
+  before anything is sent, until changes in the person's own name are built. Before, `actAs` was ignored and a change
+  went as the token's own user. Reads still go as the token's user.
+- Fixed answer forms (`outputSchema`) for `get_ticket`, `my_day`, `stale_sales`, `customer_history` and
+  `ticket_queue`.
+- Every answer leaves out SuperOffice's entity metadata: `TableRight` and `FieldProperties` as well as `_Links`, at
+  any depth.
+- `pipeline_summary` and `sales_forecast` sum the archive's `amountInBaseCurrency` and `amountWeightedInBaseCurrency`,
+  so sales in mixed currencies are summed in the tenant's base currency instead of giving null. New fields:
+  `amountsIn` (`baseCurrency`, `saleCurrency` or null) and `byCurrency` (the sums in each currency as entered). When
+  the base amounts are missing, the old rule applies (summed only when every sale has the same currency).
+  `pipeline_summary` now lists `byStage` and `byOwner` also for mixed currencies (amounts null when they cannot be
+  summed). `sales_forecast` puts a sale without a closing date under month `none` (was `unknown`).
+- A date SuperOffice gives in a form the server cannot read no longer counts as empty: `my_day`, `stale_sales` and
+  `sales_forecast` fail with a clear text instead of putting the row under overdue, stale or an unknown month. An empty
+  date (no value, or SuperOffice's year-1753 date) is still empty.
+- Postponing a request sends base status `PostponedSpecific` with `Activate`, so SuperOffice keeps the time given
+  instead of working it out again (stored as Postponed).
+- `get_ticket` gives the newest messages: 50 by default (`messageLimit`, at most 200) and at most 100,000 characters
+  of text, oldest of them first, with `messagesTotal` (SuperOffice's `NumMessages`) and `messagesLeftOut`.
+- `list_values` reads `PMembType`, the project member roles `add_project_member` takes as `memberTypeId`
+  (`GET /v1/MDOList/pmembtype`).
+- `add_followup_participants` and `invite_followup_participants` use the same not-done check as `delete_followup`
+  (`isNotDone`: a missing or unknown status counts as done), and refuse a repeating follow-up and a meeting that is
+  someone else's invitation. `update_followup` does not move a repeating follow-up or change its owner (read right
+  before the change).
+- `notify=false` is sent explicitly when a request, its first note, an internal note or a reply is saved
+  (`POST /v1/Ticket`, `POST /v1/TicketMessage`); a reply reaches the customer only through its own Send call.
+- `send_ticket_reply` says plainly who gets the reply: the request's contact person's e-mail as stored in SuperOffice
+  when it is sent (else the address the request came from), never taken from the input, so a change elsewhere to that
+  person or address changes the recipient.
+- Gateway: a loopback base URL is refused unless the host passes `allowLoopbackBaseUrl: true`. The standalone server
+  still allows one for local mocks.
+- Risk levels: tools that only add are now `write` (not `destructive`) in the gateway catalog and annotated
+  `destructiveHint: false`: `create_company`, `create_companies`, `create_person`, `create_followup`,
+  `create_followups`, `create_sale`, `create_project`, `create_ticket`, `add_ticket_note`,
+  `add_followup_participants` (no e-mail), `add_project_member` and `add_to_selection`. Kept `destructive`: every
+  `update_*` (changes what is there), `delete_followup`, `set_sale_status` (wins, loses or stalls), `update_ticket`
+  (closes), `move_person`, the tools that send outside (`send_ticket_reply`, `invite_followup_participants`) and the
+  batch change `update_sales`.
+- Docs: `docs/security.md` names the one exception to "no vendor text in errors" (field names of a refused request),
+  `SECURITY.md` says a gateway instance never reads credentials from the environment, the README installs 0.3.0, and
+  `docs/NEW-SERVER.md` (a template leftover) is removed.
+
 ## 0.2.1 - 2026-12-14
 
 - `update_followup` never marks a follow-up that is done as not done again: `completed: false` reads the follow-up right

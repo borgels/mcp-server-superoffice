@@ -293,14 +293,21 @@ export async function updatePerson(client: UpstreamClient, input: PersonFields &
   );
 }
 
+/**
+ * Move a person to another company. SuperOffice requires moveAfterDate: the person's activities (follow-ups, sales,
+ * documents) dated on or after it move with the person, those before it stay with the old company
+ * (POST /api/v1/Person/{personId}/MoveTo/{destinationContactId}?moveAfterDate=..., see
+ * https://docs.superoffice.com/en/api/reference/restful/rest/person/move).
+ */
 export async function movePerson(
   client: UpstreamClient,
-  input: { personId: z.infer<typeof recordId>; toCompanyId: z.infer<typeof recordId> },
+  input: { personId: z.infer<typeof recordId>; toCompanyId: z.infer<typeof recordId>; moveActivitiesFrom?: string },
 ): Promise<unknown> {
   const person = encodePathParam(idText(input.personId), 'personId');
   const company = encodePathParam(idText(input.toCompanyId), 'toCompanyId');
-  await client.post(`/v1/Person/${person}/MoveTo/${company}`);
-  return { personId: idText(input.personId), movedToCompanyId: idText(input.toCompanyId) };
+  const from = input.moveActivitiesFrom ?? new Date().toISOString().slice(0, 10);
+  await client.post(`/v1/Person/${person}/MoveTo/${company}`, undefined, { moveAfterDate: `${from}T00:00:00` });
+  return { personId: idText(input.personId), movedToCompanyId: idText(input.toCompanyId), activitiesMovedFrom: from };
 }
 
 // ---- Follow-ups ---------------------------------------------------------------------------------------------------
@@ -376,8 +383,15 @@ export async function addFollowUpParticipants(
 ): Promise<unknown> {
   const path = `/v1/Appointment/${encodePathParam(idText(input.appointmentId), 'appointmentId')}`;
   const current = record(nestedFailuresAsStatus(await client.get(path)));
-  if (current.Completed === 'Completed') {
+  // The same check as before a delete: only a follow-up SuperOffice says is not done takes new participants.
+  if (!isNotDone(current)) {
     throw new Error('Refused: the follow-up is done and is part of the history. Nothing was sent.');
+  }
+  if (isRepeating(current)) {
+    throw new Error('Refused: the follow-up repeats; change its participants in SuperOffice. Nothing was sent.');
+  }
+  if (current.BookingType === 'Participant') {
+    throw new Error("Refused: the meeting is someone else's invitation; its owner changes the participants. Nothing was sent.");
   }
   const existing = Array.isArray(current.Participants) ? current.Participants.map(record) : [];
   const has = (entry: Record<string, number | boolean>) =>
@@ -455,12 +469,17 @@ export async function updateFollowUp(
     throw new Error('Refused: the end is before the start. Nothing was sent.');
   }
   const oneEnd = (input.start === undefined) !== (input.end === undefined);
-  if (input.completed === false || oneEnd) {
-    // Read right before the change: a follow-up that is done is history and is never marked not done again, and when
-    // only one end of the time moves the other is read, so a follow-up never ends before it starts.
+  const moves = input.start !== undefined || input.end !== undefined || input.ownerAssociateId !== undefined;
+  if (input.completed === false || moves) {
+    // Read right before the change: a follow-up that is done is history and is never marked not done again; when only
+    // one end of the time moves the other is read, so a follow-up never ends before it starts; and a repeating
+    // follow-up is not moved, since a change of one occurrence's time or owner cannot be told apart from the series'.
     const current = record(nestedFailuresAsStatus(await client.get(path)));
     if (input.completed === false && !isNotDone(current)) {
       throw new Error('Refused: the follow-up is done and is part of the history, so it is not marked not done again. Nothing was sent.');
+    }
+    if (moves && isRepeating(current)) {
+      throw new Error('Refused: the follow-up repeats; move it or change its owner in SuperOffice. Nothing was sent.');
     }
     if (!oneEnd) return patchEntity(client, path, body);
     const start = text(body.StartDate) ?? text(current.StartDate);
@@ -480,6 +499,12 @@ export function isNotDone(current: Record<string, unknown>): boolean {
   return !(typeof current.Status === 'string' && /completed/i.test(current.Status));
 }
 
+/** True when the follow-up is one of a series that repeats (a recurrence id, or SuperOffice marks it recurring). */
+export function isRepeating(current: Record<string, unknown>): boolean {
+  const recurrence = current.Recurrence && typeof current.Recurrence === 'object' ? (current.Recurrence as Record<string, unknown>) : {};
+  return (typeof recurrence.RecurrenceId === 'number' && recurrence.RecurrenceId !== 0) || current.IsRecurrence === true || recurrence.IsRecurrence === true;
+}
+
 /**
  * Delete a planned follow-up. Refused, with nothing deleted, when it is done (it is history), when it has other
  * participants (an invitation may have gone out), or when it is not a diary or to-do entry.
@@ -497,8 +522,7 @@ export async function deleteFollowUp(client: UpstreamClient, input: { appointmen
   if ((typeof current.MotherId === 'number' && current.MotherId !== 0) || current.BookingType === 'Participant') {
     throw new Error('Refused: the follow-up has other participants, who may have been invited. Nothing was deleted.');
   }
-  const recurrence = current.Recurrence && typeof current.Recurrence === 'object' ? (current.Recurrence as Record<string, unknown>) : {};
-  if ((typeof recurrence.RecurrenceId === 'number' && recurrence.RecurrenceId !== 0) || current.IsRecurrence === true || recurrence.IsRecurrence === true) {
+  if (isRepeating(current)) {
     throw new Error('Refused: the follow-up repeats; delete it in SuperOffice. Nothing was deleted.');
   }
   const participants = Array.isArray(current.Participants) ? current.Participants.length : 0;
@@ -663,7 +687,23 @@ export async function updateProject(client: UpstreamClient, input: ProjectFields
 
 // ---- Requests (tickets) -------------------------------------------------------------------------------------------
 
-const TICKET_STATUS_TEXT: Record<TicketStatus, string> = { active: 'Active', closed: 'Closed', postponed: 'Postponed' };
+/**
+ * The base status sent for each status. Postponing to a time of our own is PostponedSpecific: SuperOffice's
+ * TicketBaseStatus enum has it for a postponement to a specific time and stores it as Postponed, keeping the Activate
+ * time given, where plain Postponed lets SuperOffice work out Activate again
+ * (https://docs.superoffice.com/en/database/tables/enums/ticketbasestatus: "PostponedSpecific = 1001, should only be
+ * used for UI, when saved to DB it will be converted to Postponed").
+ */
+const TICKET_STATUS_TEXT: Record<TicketStatus, string> = { active: 'Active', closed: 'Closed', postponed: 'PostponedSpecific' };
+
+/**
+ * The notify query parameter of POST /api/v1/Ticket and POST /api/v1/TicketMessage: "If true, then the notification(s)
+ * will be sent along with the save" (https://docs.superoffice.com/en/api/reference/restful/rest/Ticket/v1TicketEntity_HttpPostSaveTicketEntityWithNotify
+ * and .../TicketMessage/v1TicketMessageEntity_HttpPostSaveTicketMessageEntityWithNotify). Always set, never left to
+ * SuperOffice's default: false for a new request, an internal note and the saved reply. A reply reaches the customer
+ * only through its own Send call (POST /api/v1/TicketMessage/{id}/Send), never as a side effect of the save.
+ */
+const NO_NOTIFY = { notify: false } as const;
 export { TICKET_STATUSES };
 
 export async function createTicket(
@@ -687,14 +727,14 @@ export async function createTicket(
         ...(input.priorityId !== undefined ? { Priority: { TicketPriorityId: idNumber(input.priorityId) } } : {}),
         ...(input.ownerAssociateId !== undefined ? { OwnedBy: { AssociateId: idNumber(input.ownerAssociateId) } } : {}),
         ...(input.customFields !== undefined ? { CustomFields: input.customFields } : {}),
-      }),
+      }, NO_NOTIFY),
     ),
   );
   const ticketId = typeof ticket.TicketId === 'number' ? ticket.TicketId : undefined;
   if (ticketId === undefined) return { ticket, message: { error: 'The request was created, but SuperOffice gave no id for it, so the text was not added.' } };
   // The request exists now: a failure on its first message is kept in the answer, never thrown as "nothing happened".
   const message = await client
-    .post('/v1/TicketMessage', { Ticket: { TicketId: ticketId }, Body: input.message, Type: 'Plain', Slevel: 'Internal' })
+    .post('/v1/TicketMessage', { Ticket: { TicketId: ticketId }, Body: input.message, Type: 'Plain', Slevel: 'Internal' }, NO_NOTIFY)
     .then(nestedFailuresAsStatus, (error: unknown) => ({ error: nestedFailureText(error) }));
   return { ticket, message };
 }
@@ -739,7 +779,8 @@ const EMAIL = /^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,253}\.[A-Za-z]{2,63}$/;
 
 /**
  * The customer's address for a reply: the e-mail of the request's contact person, else the address the request came
- * from. Read from SuperOffice, never taken from the caller, so a reply only ever goes to the customer of the request.
+ * from, as SuperOffice has them when the reply is sent. Never taken from the caller. It is only as right as SuperOffice's
+ * data: a change of the contact person or of the person's e-mail (by anyone, with any tool) changes where the reply goes.
  */
 function replyAddress(ticket: Record<string, unknown>): string | undefined {
   const person = ticket.Person && typeof ticket.Person === 'object' ? (ticket.Person as Record<string, unknown>) : {};
@@ -781,7 +822,7 @@ async function addTicketMessage(
         Body: input.text,
         Type: 'Plain',
         Slevel: toCustomer ? 'External' : 'Internal',
-      }),
+      }, NO_NOTIFY),
     ),
   );
   if (!toCustomer) return { message, sent: false, internalNote: true };

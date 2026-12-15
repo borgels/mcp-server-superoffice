@@ -1,7 +1,7 @@
 // The answers to the questions of a working day: which lists each tool reads with which filters, and how it puts the
 // rows together.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cellDate } from '../src/superoffice/domain.js';
+import { cellDate, readCellDate } from '../src/superoffice/domain.js';
 import { BASE, gateway, texts } from './helpers.js';
 
 const originalEnv = { ...process.env };
@@ -23,6 +23,13 @@ function calls(fetchImpl: { mock: { calls: unknown[][] } }): Call[] {
     body: init?.body ? JSON.parse(String(init.body)) : undefined,
   }));
 }
+/** The answer in the tool's fixed form: structuredContent must be there (the answer fits the declared output form). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function inForm(result: { structuredContent?: unknown; isError?: boolean }): any {
+  expect(result.isError).toBeUndefined();
+  expect(result.structuredContent).toBeDefined();
+  return result.structuredContent;
+}
 const filterOf = (list: Call[], path: string) => list.find(call => call.url.pathname.endsWith(path))?.url.searchParams.get('$filter');
 
 describe('dates in list rows', () => {
@@ -31,6 +38,35 @@ describe('dates in list rows', () => {
     expect(cellDate({ RawValue: '[DT:12/31/2026 00:00:00.0000000]', DisplayValue: '31.12.2026' })).toBe('2026-12-31');
     expect(cellDate('1753-01-01T00:00:00')).toBeNull();
     expect(cellDate('')).toBeNull();
+  });
+
+  it('tells an empty date from one that cannot be read', () => {
+    expect(readCellDate(undefined)).toEqual({ kind: 'empty' });
+    expect(readCellDate('')).toEqual({ kind: 'empty' });
+    expect(readCellDate({ RawValue: '', DisplayValue: '' })).toEqual({ kind: 'empty' });
+    expect(readCellDate('1753-01-01T00:00:00')).toEqual({ kind: 'empty' });
+    expect(readCellDate('[DT:01/01/1753 00:00:00.0000000]')).toEqual({ kind: 'empty' });
+    expect(readCellDate('8. december 2026')).toEqual({ kind: 'unreadable' });
+    expect(readCellDate({ RawValue: '', DisplayValue: '08.12.2026' })).toEqual({ kind: 'unreadable' });
+    expect(readCellDate(20261208)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('fails my_day, stale_sales and sales_forecast on a date that cannot be read, instead of calling it overdue', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/v1/User/currentPrincipal`]: { body: { AssociateId: 5 } },
+      [`GET ${BASE}/v1/Appointment`]: { body: { value: [{ appointmentId: 1, date: '8. december 2026' }] } },
+      [`GET ${BASE}/v1/Sale`]: { body: { value: [{ saleId: 1, amount: 10, nextDueDate: 'snart', date: 'snart', saleStatus: 1 }] } },
+      [`GET ${BASE}/v1/Ticket`]: { body: { value: [] } },
+    });
+    for (const [tool, input] of [
+      ['my_day', { today: '2026-12-08' }],
+      ['stale_sales', { today: '2026-12-08' }],
+      ['sales_forecast', { dateFrom: '2026-01-01', dateTo: '2026-12-31' }],
+    ] as const) {
+      const result = await gw.callTool(tool, input);
+      expect(result.isError, tool).toBe(true);
+      expect(texts(result)[0], tool).toContain('cannot read');
+    }
   });
 });
 
@@ -45,8 +81,7 @@ describe('my day', () => {
       [`GET ${BASE}/v1/Ticket`]: { status: 500, body: {} },
     });
     const result = await gw.callTool('my_day', { today: '2026-12-08' });
-    expect(result.isError).toBeUndefined();
-    const data = result.structuredContent ?? JSON.parse(texts(result)[0]!);
+    const data = inForm(result);
     expect(data).toMatchObject({
       ownerAssociateId: '5',
       followUpsToday: [{ appointmentId: 2 }],
@@ -95,6 +130,28 @@ describe('sales forecast', () => {
     expect(filterOf(calls(fetchImpl), '/v1/Sale')).toBe("date after '2025-12-31' and date before '2026-04-01'");
   });
 
+  it('sums mixed currencies in the base currency, and each currency as entered', async () => {
+    const cell = (value: string) => ({ RawValue: value, DisplayValue: value });
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/v1/Sale`]: {
+        body: {
+          value: [
+            { date: '2026-01-10', saleStatus: { RawValue: '[I:2]' }, amount: cell('[F:1000]'), amountInBaseCurrency: cell('[F:1000]'), amountWeighted: cell('[F:1000]'), amountWeightedInBaseCurrency: cell('[F:1000]'), currency: cell('DKK'), associateId: cell('Kim') },
+            { date: '2026-01-20', saleStatus: { RawValue: '[I:2]' }, amount: cell('[F:100]'), amountInBaseCurrency: cell('[F:746]'), amountWeighted: cell('[F:100]'), amountWeightedInBaseCurrency: cell('[F:746]'), currency: cell('EUR'), associateId: cell('Kim') },
+          ],
+        },
+      },
+    });
+    const data = inForm(await gw.callTool('sales_forecast', { dateFrom: '2026-01-01', dateTo: '2026-03-31' }));
+    expect(data).toMatchObject({ currency: null, amountsIn: 'baseCurrency' });
+    expect(data.byMonth[0].won).toEqual({ count: 2, amount: '1746.00' });
+    expect(data.byCurrency).toEqual([
+      expect.objectContaining({ currency: 'DKK', count: 1, won: { count: 1, amount: '1000.00' } }),
+      expect.objectContaining({ currency: 'EUR', count: 1, won: { count: 1, amount: '100.00' } }),
+    ]);
+    expect(calls(fetchImpl)[0]!.url.searchParams.get('$select')).toContain('amountInBaseCurrency');
+  });
+
   it('refuses a period that is reversed or longer than 24 months before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
     expect((await gw.callTool('sales_forecast', { dateFrom: '2026-12-01', dateTo: '2026-01-01' })).isError).toBe(true);
@@ -117,7 +174,7 @@ describe('stale sales', () => {
       },
     });
     const result = await gw.callTool('stale_sales', { today: '2026-12-08' });
-    const data = result.structuredContent ?? JSON.parse(texts(result)[0]!);
+    const data = inForm(result);
     expect(data.stale.map((sale: { saleId: number }) => sale.saleId)).toEqual([3, 2]);
     expect(data.openSalesChecked).toBe(3);
   });
@@ -131,7 +188,7 @@ describe('customer history', () => {
       [`GET ${BASE}/v1/Contact/11/Sales`]: { body: { value: [{ saleId: 31, date: '2026-12-01', heading: 'Licenser' }] } },
     });
     const result = await gw.callTool('customer_history', { companyId: 11 });
-    const data = result.structuredContent ?? JSON.parse(texts(result)[0]!);
+    const data = inForm(result);
     expect(data.company).toEqual({ id: '11', name: 'Nordlys' });
     expect(data.timeline.map((event: { kind: string }) => event.kind)).toEqual(['sale', 'followUp']);
     expect(data.failedParts.requests).toMatchObject({ error: expect.stringContaining('HTTP 404') });
@@ -146,7 +203,7 @@ describe('request queue', () => {
     });
     const result = await gw.callTool('ticket_queue', { ownerAssociateId: 5, priorityId: 2, olderThanDays: 3, text: 'faktura', today: '2026-12-08' });
     expect(result.isError).toBeUndefined();
-    const data = result.structuredContent ?? JSON.parse(texts(result)[0]!);
+    const data = inForm(result);
     expect(data.requests).toEqual([{ ticketId: 52, createdAt: '2026-12-01T08:00:00', ageDays: 7 }]);
     const tickets = calls(fetchImpl).filter(call => call.url.pathname.endsWith('/v1/Ticket')).map(call => call.url.searchParams.get('$filter'));
     const base = "status oneOf (1) and ownedBy associateIsOneOf (5) and priorityId oneOf (2) and createdAt before '2026-12-05'";
@@ -160,7 +217,8 @@ describe('postponing a request', () => {
     const ok = await gw.callTool('update_ticket', { ticketId: 51, status: 'postponed', postponeUntil: '2026-12-15T08:00' });
     expect(ok.isError).toBeUndefined();
     expect(calls(fetchImpl)[0]!.body).toEqual([
-      { op: 'replace', path: '/BaseStatus', value: 'Postponed' },
+      // PostponedSpecific: SuperOffice keeps the Activate time given and stores the status as Postponed.
+      { op: 'replace', path: '/BaseStatus', value: 'PostponedSpecific' },
       { op: 'replace', path: '/Activate', value: '2026-12-15T08:00:00' },
     ]);
     expect((await gw.callTool('update_ticket', { ticketId: 51, status: 'postponed' })).isError).toBe(true);

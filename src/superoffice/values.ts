@@ -161,3 +161,21 @@ export function displayText(value: unknown): string | null {
   if ('DisplayValue' in cell) return text(cell.DisplayValue);
   return text(value);
 }
+
+/**
+ * SuperOffice's own bookkeeping on an entity, which says nothing about the record: its links (`_Links`), the user's
+ * rights on the table and its fields (`TableRight`, `FieldProperties`). Left out of every answer: they cost many tokens
+ * and only describe SuperOffice's own screens.
+ */
+const ENTITY_METADATA = new Set(['_Links', 'TableRight', 'FieldProperties']);
+
+/** The value without SuperOffice's entity metadata, at any depth (at most 64 levels; deeper is passed on as it is). */
+export function withoutEntityMetadata(value: unknown, depth = 0): unknown {
+  if (depth > 64 || typeof value !== 'object' || value === null) return value;
+  if (Array.isArray(value)) return value.map(entry => withoutEntityMetadata(entry, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !ENTITY_METADATA.has(key))
+      .map(([key, entry]) => [key, withoutEntityMetadata(entry, depth + 1)]),
+  );
+}

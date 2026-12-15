@@ -15,6 +15,8 @@ release.
 
 ## Credential handling
 
-This MCP server reads upstream credentials only from the server environment
-and does not accept credentials as tool arguments. If you believe credentials
+The standalone MCP server reads upstream credentials only from the server
+environment. An embedded gateway instance uses only the credentials its host
+passes to `createSuperofficeGateway` and never reads them from the
+environment. Neither accepts credentials as tool arguments. If you believe credentials
 were exposed, rotate them with the upstream provider immediately.

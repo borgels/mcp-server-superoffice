@@ -34,7 +34,7 @@ export const projectMemberInput = {
   projectId: recordId.describe('Project id.'),
   personId: recordId.describe('The person to add (a contact person; a colleague is added by their own person id).'),
   companyId: recordId.optional().describe("The person's company. Default: the company SuperOffice has for the person."),
-  memberTypeId: recordId.optional().describe('Role on the project (list of project member types).'),
+  memberTypeId: recordId.optional().describe('Role on the project (list_values with list PMembType).'),
   comment: z.string().trim().max(500).optional(),
 };
 

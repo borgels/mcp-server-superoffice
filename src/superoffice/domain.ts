@@ -2,7 +2,20 @@ import { z } from 'zod/v4';
 import { nestedFailuresAsStatus, nestedFailureText } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import type { QueryValue, UpstreamClient } from './client.js';
-import { LIST_COLUMNS, SALE_STATUS_IDS, TICKET_STATUSES, type TicketStatus } from './resources.js';
+import {
+  addToMoneySum,
+  amountsIn,
+  amountsInShape,
+  byCurrencyRow,
+  emptyMoneySum,
+  LIST_COLUMNS,
+  moneyIn,
+  SALE_STATUS_IDS,
+  TICKET_STATUSES,
+  type AmountsIn,
+  type MoneySum,
+  type TicketStatus,
+} from './resources.js';
 import { decimalString, displayText, idString, idText, odataRows, odataString, rawNumber, record, text, type RecordId } from './values.js';
 
 /**
@@ -26,22 +39,61 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
+/** A date cell read: the date, empty (no date set), or unreadable (a value that is there but is no date we know). */
+export type CellDateRead = { kind: 'date'; date: string } | { kind: 'empty' } | { kind: 'unreadable' };
+
+function dateOfText(raw: string): CellDateRead {
+  if (raw === '') return { kind: 'empty' };
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(raw);
+  if (iso) return Number(iso[1]) >= 1900 ? { kind: 'date', date: `${iso[1]}-${iso[2]}-${iso[3]}` } : { kind: 'empty' };
+  const dt = /^\[DT:(\d{2})\/(\d{2})\/(\d{4})[ \]]/.exec(raw);
+  if (dt) return Number(dt[3]) >= 1900 ? { kind: 'date', date: `${dt[3]}-${dt[1]}-${dt[2]}` } : { kind: 'empty' };
+  return { kind: 'unreadable' };
+}
+
 /**
  * The date of a cell in a list row: an ISO date or timestamp, SuperOffice's raw "[DT:MM/DD/YYYY ...]" form, or its
- * display value as an ISO date. Null for an empty date (year before 1900) and anything else.
+ * display value as an ISO date. Empty for a cell without a value and for SuperOffice's empty date (a year before 1900);
+ * unreadable for any other value, which is never taken as empty.
  */
-export function cellDate(value: unknown): string | null {
+export function readCellDate(value: unknown): CellDateRead {
+  if (value === undefined || value === null) return { kind: 'empty' };
   const cell = record(value);
   const candidates = 'RawValue' in cell || 'DisplayValue' in cell ? [cell.RawValue, cell.DisplayValue] : [value];
+  let unreadable = false;
   for (const candidate of candidates) {
-    if (typeof candidate !== 'string') continue;
-    const raw = candidate.trim();
-    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
-    if (iso) return Number(iso[1]) >= 1900 ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
-    const dt = /^\[DT:(\d{2})\/(\d{2})\/(\d{4})/.exec(raw);
-    if (dt) return Number(dt[3]) >= 1900 ? `${dt[3]}-${dt[1]}-${dt[2]}` : null;
+    if (candidate === undefined || candidate === null) continue;
+    if (typeof candidate !== 'string') {
+      unreadable = true;
+      continue;
+    }
+    const read = dateOfText(candidate.trim());
+    if (read.kind === 'date') return read;
+    if (read.kind === 'unreadable') unreadable = true;
   }
-  return null;
+  return unreadable ? { kind: 'unreadable' } : { kind: 'empty' };
+}
+
+/** The date of a cell, or null when it is empty or unreadable. Only for showing a date, never for sorting rows into groups. */
+export function cellDate(value: unknown): string | null {
+  const read = readCellDate(value);
+  return read.kind === 'date' ? read.date : null;
+}
+
+/**
+ * The date of a cell that decides which group a row goes in: the date, or null when it is empty. An unreadable date
+ * fails the tool with a clear text, so a row is never put under "overdue" or "no next activity" because its date could
+ * not be read.
+ */
+export function decidingCellDate(value: unknown, what: string): string | null {
+  const read = readCellDate(value);
+  if (read.kind === 'unreadable') {
+    throw new Error(
+      `SuperOffice gave a ${what} in a form this server cannot read, so the answer would be wrong; nothing is shown. ` +
+        'Use the list tools (find_followups, find_sales) instead.',
+    );
+  }
+  return read.kind === 'date' ? read.date : null;
 }
 
 /** A part of a combined answer: the rows, or the failure as its status. */
@@ -66,6 +118,60 @@ async function associateOr(client: UpstreamClient, value: RecordId | undefined):
   if (!id) throw new Error('The signed-in user has no associate id in SuperOffice; name the user with ownerAssociateId.');
   return id;
 }
+
+// ---- Fixed forms --------------------------------------------------------------------------------------------------
+
+/** List rows as SuperOffice's archive gives them (its own column names), passed on as they are. */
+const archiveRows = z.array(z.record(z.string(), z.unknown()));
+/** A part of a combined answer: the rows, or the failure of that part as its status. */
+const rowsOrFailure = z.union([archiveRows, z.strictObject({ error: z.string() })]);
+
+export const myDayOutputShape = {
+  ownerAssociateId: z.string(),
+  today: z.string().describe('YYYY-MM-DD.'),
+  followUpsToday: rowsOrFailure,
+  followUpsOverdue: rowsOrFailure.describe('Follow-ups not done dated before today (or without a date).'),
+  salesPastClosingDate: rowsOrFailure,
+  openRequests: rowsOrFailure,
+  truncated: z.boolean().describe('True when a part had more rows than the 200 read.'),
+};
+
+export const staleSalesOutputShape = {
+  today: z.string(),
+  openSalesChecked: z.number().int(),
+  stale: z.array(z.record(z.string(), z.unknown())).describe('Archive rows of the sales, each with nextActivity (YYYY-MM-DD or null).'),
+  count: z.number().int(),
+  truncated: z.boolean().describe('True when there were more open sales than the 500 checked.'),
+};
+
+const historyEvent = z.strictObject({
+  date: z.string().nullable(),
+  kind: z.enum(['followUp', 'sale', 'request']),
+  id: z.string().nullable(),
+  title: z.string().nullable(),
+  status: z.string().nullable(),
+  owner: z.string().nullable(),
+});
+
+export const customerHistoryOutputShape = {
+  company: z.strictObject({ id: z.string(), name: z.string().nullable() }),
+  timeline: z.array(historyEvent),
+  count: z.number().int(),
+  failedParts: z.strictObject({
+    followUps: z.strictObject({ error: z.string() }).optional(),
+    sales: z.strictObject({ error: z.string() }).optional(),
+    requests: z.strictObject({ error: z.string() }).optional(),
+  }),
+  truncated: z.boolean().describe('True when a part had more rows than the 100 read.'),
+};
+
+export const ticketQueueOutputShape = {
+  today: z.string(),
+  requests: z.array(z.record(z.string(), z.unknown())).describe('Archive rows of the requests, each with ageDays (or null).'),
+  count: z.number().int(),
+  more: z.boolean(),
+  messageMatchesCapped: z.boolean().optional(),
+};
 
 // ---- My day -------------------------------------------------------------------------------------------------------
 
@@ -98,8 +204,15 @@ export async function myDay(client: UpstreamClient, input: { ownerAssociateId?: 
       $top: MY_DAY_LIMIT,
     }),
   ]);
-  const todays = isRows(followUps) ? followUps.filter(row => cellDate(row.date) === today) : followUps;
-  const overdue = isRows(followUps) ? followUps.filter(row => cellDate(row.date) !== today) : followUps;
+  // Every row of the list is dated before tomorrow; one dated today is today's, any other (also one without a date) is
+  // overdue. A date that cannot be read fails the tool rather than being counted as overdue.
+  let todays: typeof followUps = followUps;
+  let overdue: typeof followUps = followUps;
+  if (isRows(followUps)) {
+    const dated = followUps.map(row => ({ row, date: decidingCellDate(row.date, 'follow-up date') }));
+    todays = dated.filter(entry => entry.date === today).map(entry => entry.row);
+    overdue = dated.filter(entry => entry.date !== today).map(entry => entry.row);
+  }
   return {
     ownerAssociateId: owner,
     today,
@@ -114,15 +227,6 @@ export async function myDay(client: UpstreamClient, input: { ownerAssociateId?: 
 // ---- Sales forecast -----------------------------------------------------------------------------------------------
 
 const FORECAST_LIMIT = 2000;
-
-type Money = { count: number; amount: number; ok: boolean };
-const emptyMoney = (): Money => ({ count: 0, amount: 0, ok: true });
-function addMoney(sum: Money, value: number | null): void {
-  sum.count += 1;
-  if (value === null) sum.ok = false;
-  else sum.amount += Math.round(value * 100);
-}
-const moneyText = (sum: Money) => (sum.ok ? decimalString(sum.amount / 100) : null);
 
 const STATUS_BY_ID: Record<number, 'open' | 'sold' | 'lost' | 'stalled'> = { 1: 'open', 2: 'sold', 3: 'lost', 4: 'stalled' };
 function saleStatusOf(value: unknown): 'open' | 'sold' | 'lost' | 'stalled' | null {
@@ -143,16 +247,24 @@ const monthSums = z.strictObject({
 export const forecastOutputShape = {
   dateFrom: z.string(),
   dateTo: z.string(),
-  currency: z.string().nullable().describe('The currency of the amounts when every sale has the same one; else null and amounts are null.'),
+  currency: z.string().nullable().describe('The currency of the sales when every sale has the same one; else null.'),
+  amountsIn: amountsInShape,
   sales: z.number().int().describe('Sales counted.'),
-  byMonth: z.array(z.strictObject({ month: z.string().describe('YYYY-MM of the closing date.') }).extend(monthSums.shape)),
+  byMonth: z.array(
+    z.strictObject({ month: z.string().describe('YYYY-MM of the closing date; none for a sale without one.') }).extend(monthSums.shape),
+  ),
   byOwner: z.array(z.strictObject({ owner: z.string().nullable() }).extend(monthSums.shape)),
+  byCurrency: z
+    .array(z.strictObject({ ...byCurrencyRow }).extend(monthSums.shape))
+    .describe('The sales in each currency, summed in that currency as entered on the sales.'),
   truncated: z.boolean().describe('True when there were more sales than the 2000 counted.'),
 };
 
+const FORECAST_BASE_COLUMNS = ['amountInBaseCurrency', 'amountWeightedInBaseCurrency'] as const;
+
 /**
- * Won, lost, open (with weighted amount) and stalled sales by month of the closing date and by owner, for a period of
- * at most 24 months. Amounts are summed only when all sales have the same currency.
+ * Won, lost, open (with weighted amount) and stalled sales by month of the closing date, by owner and by currency, for
+ * a period of at most 24 months. Amounts are in the tenant's base currency when SuperOffice gives them for every sale.
  */
 export async function salesForecast(
   client: UpstreamClient,
@@ -163,7 +275,7 @@ export async function salesForecast(
   const filters = [`date after ${odataString(shiftDay(input.dateFrom, -1))}`, `date before ${odataString(shiftDay(input.dateTo, 1))}`];
   if (input.ownerAssociateId !== undefined) filters.unshift(`associateId associateIsOneOf (${idText(input.ownerAssociateId)})`);
   const answer = await client.get('/v1/Sale', {
-    $select: 'saleId,amount,amountWeighted,currency,date,saleStatus,associateId',
+    $select: `saleId,amount,amountWeighted,${FORECAST_BASE_COLUMNS.join(',')},currency,date,saleStatus,associateId`,
     $filter: filters.join(' and '),
     $top: FORECAST_LIMIT + 1,
     $mode: 'Full',
@@ -172,44 +284,47 @@ export async function salesForecast(
   const rows = odataRows(nestedFailuresAsStatus(answer));
   const counted = rows.slice(0, FORECAST_LIMIT);
   const currencies = new Set(counted.map(row => displayText(row.currency) ?? ''));
-  const sameCurrency = currencies.size <= 1;
-  type Group = { won: Money; lost: Money; open: Money; weighted: Money; stalled: Money };
-  const group = (): Group => ({ won: emptyMoney(), lost: emptyMoney(), open: emptyMoney(), weighted: emptyMoney(), stalled: emptyMoney() });
+  const unit = amountsIn(counted, FORECAST_BASE_COLUMNS, currencies);
+  type Group = { won: MoneySum; lost: MoneySum; open: MoneySum; weighted: MoneySum; stalled: MoneySum };
+  const group = (): Group => ({ won: emptyMoneySum(), lost: emptyMoneySum(), open: emptyMoneySum(), weighted: emptyMoneySum(), stalled: emptyMoneySum() });
   const months = new Map<string, Group>();
   const owners = new Map<string, Group>();
+  const byCurrency = new Map<string, Group>();
   const add = (g: Group, row: Record<string, unknown>) => {
     const status = saleStatusOf(row.saleStatus);
     const amount = rawNumber(row.amount);
-    if (status === 'sold') addMoney(g.won, amount);
-    else if (status === 'lost') addMoney(g.lost, amount);
-    else if (status === 'stalled') addMoney(g.stalled, amount);
+    const base = rawNumber(row.amountInBaseCurrency);
+    if (status === 'sold') addToMoneySum(g.won, amount, base);
+    else if (status === 'lost') addToMoneySum(g.lost, amount, base);
+    else if (status === 'stalled') addToMoneySum(g.stalled, amount, base);
     else if (status === 'open') {
-      addMoney(g.open, amount);
-      addMoney(g.weighted, rawNumber(row.amountWeighted));
+      addToMoneySum(g.open, amount, base);
+      addToMoneySum(g.weighted, rawNumber(row.amountWeighted), rawNumber(row.amountWeightedInBaseCurrency));
     }
   };
+  const into = (map: Map<string, Group>, key: string) => map.get(key) ?? map.set(key, group()).get(key)!;
   for (const row of counted) {
-    const month = cellDate(row.date)?.slice(0, 7) ?? 'unknown';
-    const owner = displayText(row.associateId) ?? '';
-    add(months.get(month) ?? months.set(month, group()).get(month)!, row);
-    add(owners.get(owner) ?? owners.set(owner, group()).get(owner)!, row);
+    const month = decidingCellDate(row.date, "sale's closing date")?.slice(0, 7) ?? 'none';
+    add(into(months, month), row);
+    add(into(owners, displayText(row.associateId) ?? ''), row);
+    add(into(byCurrency, displayText(row.currency) ?? ''), row);
   }
-  const shown = (g: Group) => {
-    const money = (sum: Money) => (sameCurrency ? moneyText(sum) : null);
-    return {
-      won: { count: g.won.count, amount: money(g.won) },
-      lost: { count: g.lost.count, amount: money(g.lost) },
-      open: { count: g.open.count, amount: money(g.open), weighted: money(g.weighted) },
-      stalled: { count: g.stalled.count, amount: money(g.stalled) },
-    };
-  };
+  const shown = (g: Group, in_: AmountsIn) => ({
+    won: { count: g.won.count, amount: moneyIn(g.won, in_) },
+    lost: { count: g.lost.count, amount: moneyIn(g.lost, in_) },
+    open: { count: g.open.count, amount: moneyIn(g.open, in_), weighted: moneyIn(g.weighted, in_) },
+    stalled: { count: g.stalled.count, amount: moneyIn(g.stalled, in_) },
+  });
+  const count = (g: Group) => g.won.count + g.lost.count + g.open.count + g.stalled.count;
   return {
     dateFrom: input.dateFrom,
     dateTo: input.dateTo,
     currency: currencies.size === 1 ? [...currencies][0] || null : null,
+    amountsIn: unit,
     sales: counted.length,
-    byMonth: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, g]) => ({ month, ...shown(g) })),
-    byOwner: [...owners.entries()].map(([owner, g]) => ({ owner: owner || null, ...shown(g) })),
+    byMonth: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, g]) => ({ month, ...shown(g, unit) })),
+    byOwner: [...owners.entries()].map(([owner, g]) => ({ owner: owner || null, ...shown(g, unit) })),
+    byCurrency: [...byCurrency.entries()].map(([currency, g]) => ({ currency: currency || null, count: count(g), ...shown(g, 'saleCurrency') })),
     truncated: rows.length > FORECAST_LIMIT,
   };
 }
@@ -239,7 +354,7 @@ export async function staleSales(
   const rows = odataRows(nestedFailuresAsStatus(answer));
   const open = rows.slice(0, STALE_LIMIT);
   const stale = open
-    .map(row => ({ row, next: cellDate(row.nextDueDate) }))
+    .map(row => ({ row, next: decidingCellDate(row.nextDueDate, "sale's next activity date") }))
     .filter(({ next }) => next === null || next < today)
     .sort((a, b) => (rawNumber(b.row.amount) ?? 0) - (rawNumber(a.row.amount) ?? 0))
     .map(({ row, next }) => ({ ...row, nextActivity: next }));
